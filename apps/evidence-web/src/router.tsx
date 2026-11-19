@@ -150,6 +150,9 @@ export const router = createBrowserRouter([
       { path: "share/:shareToken", element: <SharedEvidencePage /> },
       { path: "desktop-auth", element: <DesktopAuthApprovalPage /> },
       { path: "extension-auth", element: <ExtensionAuthApprovalPage /> },
+      { path: "integrations/slack/connect", lazy: async () => ({ Component: (await import("./pages/slack-connect")).SlackConnectPage }) },
+      // Loaded by Slack inside a details pane; signed link, no Jittle Lamp session.
+      { path: "embed/slack", lazy: async () => ({ Component: (await import("./pages/slack-embed")).SlackEmbedPage }) },
       { path: "home", loader: () => redirect("/") },
 
       { path: "*", element: <NotFoundPage /> }

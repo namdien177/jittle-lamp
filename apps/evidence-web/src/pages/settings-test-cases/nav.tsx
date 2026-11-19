@@ -8,6 +8,7 @@ import {
   Gauge,
   Globe,
   KeyRound,
+  MessageSquare,
   NotebookPen,
   Server,
   Tags,
@@ -58,7 +59,8 @@ export const testingSettingsGroups = [
     label: "Integrations",
     items: [
       { to: `${testingSettingsBase}/notifications`, label: "Notifications", icon: Bell },
-      { to: `${testingSettingsBase}/webhooks`, label: "Webhooks", icon: Webhook }
+      { to: `${testingSettingsBase}/webhooks`, label: "Webhooks", icon: Webhook },
+      { to: `${testingSettingsBase}/slack`, label: "Slack previews", icon: MessageSquare }
     ]
   }
 ] as const satisfies readonly SettingsNavGroup[];

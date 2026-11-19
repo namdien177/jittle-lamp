@@ -585,6 +585,22 @@ export const api = {
       signal ? { signal } : undefined
     ),
 
+	// The Slack player: the signed link from Slack is the only credential (no Clerk session).
+	loadSlackPlayerPlayback: async (token: string, signal?: AbortSignal) => {
+		const response = await fetch(
+			`${apiOrigin}/integrations/slack/embeds/playback?token=${encodeURIComponent(token)}`,
+			{ signal: signal ?? null },
+		);
+		if (!response.ok) {
+			throw new Error(await readApiError(response, `Request failed (${response.status}).`));
+		}
+		return (await response.json()) as {
+			evidence: ApiEvidenceSummary;
+			artifacts: EvidenceArtifact[];
+			readUrls: Array<ArtifactReadUrl & { artifactId: string }>;
+		};
+	},
+
 	loadEvidence: (getToken: FetchToken, evidenceId: string, orgId?: string) =>
 		authedFetch<ApiEvidenceResponse>(
 			getToken,

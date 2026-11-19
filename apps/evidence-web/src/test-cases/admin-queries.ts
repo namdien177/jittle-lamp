@@ -48,6 +48,7 @@ export const testAdminKeys = {
   notificationSubscriptions: (orgId: string | null) => testKeys.notificationSubscriptions(orgId),
   notificationChannels: (orgId: string | null) => testKeys.notificationChannels(orgId),
   webhooks: (orgId: string | null) => testKeys.webhooks(orgId),
+  slackInstallations: (orgId: string | null) => testKeys.slackInstallations(orgId),
   webhookDeliveries: (orgId: string | null, endpointId: string) => testKeys.webhookDeliveries(orgId, endpointId),
   suites: (orgId: string | null) => testKeys.suites(orgId),
   agentNotes: (orgId: string | null) => testKeys.agentNotes(orgId)
@@ -138,6 +139,7 @@ export const useRunnerPools = () => useOrgQuery(testAdminKeys.runnerPools, testA
 export const useNotificationChannels = () => useOrgQuery(testAdminKeys.notificationChannels, testAdminApi.listNotificationChannels, { retry: false });
 export const useNotificationSubscriptions = () => useOrgQuery(testAdminKeys.notificationSubscriptions, testAdminApi.getNotificationSubscriptions);
 export const useWebhooks = () => useOrgQuery(testAdminKeys.webhooks, testAdminApi.listWebhooks);
+export const useSlackInstallations = () => useOrgQuery(testAdminKeys.slackInstallations, testAdminApi.listSlackInstallations);
 export const useWebhookDeliveries = (endpointId: string | null) =>
   useOrgQuery((orgId) => testAdminKeys.webhookDeliveries(orgId, endpointId ?? "none"), (getToken) => testAdminApi.listWebhookDeliveries(getToken, endpointId ?? ""), {
     enabled: Boolean(endpointId),

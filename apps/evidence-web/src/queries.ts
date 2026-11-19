@@ -1119,6 +1119,38 @@ function selectEvidenceVideoArtifact(artifacts: EvidenceArtifact[]): {
 	return { recordingArtifact, videoArtifact };
 }
 
+export type EvidencePlayback = Awaited<ReturnType<typeof api.loadEvidencePlayback>>;
+
+// Downloads the recording and session archive a playback response links to. Shared by the web
+// viewer and the Slack player (pages/slack-embed.tsx).
+export async function loadPlaybackSession(playback: EvidencePlayback, signal?: AbortSignal) {
+  const { recordingArtifact, videoArtifact } = selectEvidenceVideoArtifact(playback.artifacts);
+  const archiveArtifact = playback.artifacts.find(artifact => artifact.kind === "network-log" && artifact.uploadStatus === "uploaded");
+  if (!videoArtifact || !archiveArtifact) throw new Error("Evidence is missing recording or archive artifacts.");
+  const videoReadUrl = playback.readUrls.find(readUrl => readUrl.artifactId === videoArtifact.id);
+  const archiveReadUrl = playback.readUrls.find(readUrl => readUrl.artifactId === archiveArtifact.id);
+  if (!videoReadUrl || !archiveReadUrl) throw new Error("Playback links are missing. Reload this evidence to try again.");
+	const downloads: Parameters<typeof loadRemoteSessionArtifacts>[0] = {
+		archiveUrl: archiveReadUrl.url,
+		videoUrl: videoReadUrl.url,
+		videoMimeType: videoArtifact.mimeType,
+		bufferVideo:
+			videoArtifact.mimeType === "video/webm" &&
+			shouldBufferRemoteVideoForPlayback(),
+	};
+	// Leaving the page cancels the downloads.
+	if (signal) downloads.signal = signal;
+	const session = await loadRemoteSessionArtifacts(downloads);
+	return {
+		session,
+		recordingArtifact: recordingArtifact ?? videoArtifact,
+		videoArtifact,
+		archiveArtifact,
+		videoReadUrl,
+		archiveReadUrl,
+	};
+}
+
 async function fetchRemoteEvidence(
 	getToken: FetchToken,
 	locator: {
@@ -1146,35 +1178,16 @@ async function fetchRemoteEvidence(
 	}
 
   const playback = await api.loadEvidencePlayback(getToken, evidenceId, orgId, signal);
-  const { recordingArtifact, videoArtifact } = selectEvidenceVideoArtifact(playback.artifacts);
-  const archiveArtifact = playback.artifacts.find(artifact => artifact.kind === "network-log" && artifact.uploadStatus === "uploaded");
-  if (!videoArtifact || !archiveArtifact) throw new Error("Evidence is missing recording or archive artifacts.");
-  const videoReadUrl = playback.readUrls.find(readUrl => readUrl.artifactId === videoArtifact.id);
-  const archiveReadUrl = playback.readUrls.find(readUrl => readUrl.artifactId === archiveArtifact.id);
-  if (!videoReadUrl || !archiveReadUrl) throw new Error("Playback links are missing. Reload this evidence to try again.");
-	const session = await loadRemoteSessionArtifacts({
-		archiveUrl: archiveReadUrl.url,
-		videoUrl: videoReadUrl.url,
-		videoMimeType: videoArtifact.mimeType,
-		bufferVideo:
-			videoArtifact.mimeType === "video/webm" &&
-			shouldBufferRemoteVideoForPlayback(),
-		...(signal ? { signal } : {}),
-	});
+  const loaded = await loadPlaybackSession(playback, signal);
 
 	return {
 		kind: "loaded",
 		data: {
-			session,
+			...loaded,
 			evidence: playback.evidence,
 			evidenceId,
 			shareSlug,
 			orgId,
-			recordingArtifact: recordingArtifact ?? videoArtifact,
-			videoArtifact,
-			archiveArtifact,
-			videoReadUrl,
-			archiveReadUrl,
 		},
 	};
 }
