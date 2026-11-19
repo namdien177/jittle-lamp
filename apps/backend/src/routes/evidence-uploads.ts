@@ -10,7 +10,6 @@ import {
 	evidenceTagAssignments,
 	organizationEvidenceTags,
 	organizationMembers,
-	users,
 } from "../db/schema";
 import {
 	apiErrorSchema,
@@ -27,13 +26,18 @@ import {
 } from "../plugins/clerk-auth";
 import { canSignReadUrls } from "../services/artifact-storage";
 import {
-	formatClerkDisplayName,
-	resolveClerkUserProfile,
-} from "../services/clerk-user-profile";
-import {
 	assertDailyUploadQuota,
 	DailyUploadQuotaExceededError,
 } from "../services/daily-upload-quota";
+import {
+	createEvidencePlayback,
+	loadPlaybackEvidence,
+} from "../services/evidence-playback";
+import {
+	deriveEvidenceStatus,
+	parseEvidenceStats,
+	resolveEvidenceCreatorProfile,
+} from "../services/evidence-summary";
 import {
 	evidenceActivityEntity,
 	getRequestIpAddress,
@@ -234,19 +238,6 @@ const updateEvidenceTagsResponseSchema = t.Object({
 	}),
 });
 
-/**
- * Evidence is "ready" once it has at least one artifact and every artifact has
- * finished uploading; otherwise it is still a draft/in-flight upload. Lets
- * clients distinguish viewable evidence from incomplete upload drafts.
- */
-const deriveEvidenceStatus = (
-	artifacts: { uploadStatus: string }[],
-): "ready" | "pending" =>
-	artifacts.length > 0 &&
-	artifacts.every((artifact) => artifact.uploadStatus === "uploaded")
-		? "ready"
-		: "pending";
-
 const evidenceArtifactSummarySchema = t.Object({
 	id: t.String({ minLength: 1 }),
 	evidenceId: t.String({ minLength: 1 }),
@@ -281,38 +272,6 @@ const loadEvidenceResponseSchema = t.Object({
 	),
 });
 
-/**
- * Resolves the human identity behind an evidence's `createdBy` local user so
- * viewers can see who recorded it. Falls back to a short user-id label when
- * the Clerk profile is unavailable (deleted user, missing secret key, outage).
- */
-const resolveEvidenceCreatorProfile = async (
-	db: BackendDb,
-	runtime: RuntimeConfig,
-	createdBy: string,
-): Promise<{ displayName: string; email: string | null } | null> => {
-	const creator = await db.query.users.findFirst({
-		where: eq(users.id, createdBy),
-		columns: { clerkUserId: true },
-	});
-	if (!creator) return null;
-	try {
-		const profile = await resolveClerkUserProfile(runtime, creator.clerkUserId);
-		return {
-			displayName: formatClerkDisplayName({
-				clerkUserId: creator.clerkUserId,
-				firstName: profile.firstName,
-				lastName: profile.lastName,
-				username: profile.username,
-				email: profile.email,
-			}),
-			email: profile.email,
-		};
-	} catch {
-		return { displayName: `User ${createdBy.slice(0, 8)}`, email: null };
-	}
-};
-
 const listEvidenceArtifactsResponseSchema = t.Object({
 	artifacts: t.Array(evidenceArtifactSummarySchema),
 });
@@ -341,44 +300,6 @@ const defaultEvidenceTags = [
 	{ name: "Smoke Test", color: "#f59e0b" },
 	{ name: "Evidence", color: "#22c55e" },
 ] as const;
-
-const parseEvidenceStats = (
-	sourceMetadata: string | null,
-): {
-	durationMs: number | null;
-	actionCount: number | null;
-	requestCount: number | null;
-} => {
-	if (!sourceMetadata) {
-		return { durationMs: null, actionCount: null, requestCount: null };
-	}
-	try {
-		const metadata = JSON.parse(sourceMetadata) as {
-			durationMs?: unknown;
-			actionCount?: unknown;
-			requestCount?: unknown;
-		};
-		return {
-			durationMs:
-				typeof metadata.durationMs === "number" &&
-				Number.isFinite(metadata.durationMs)
-					? metadata.durationMs
-					: null,
-			actionCount:
-				typeof metadata.actionCount === "number" &&
-				Number.isFinite(metadata.actionCount)
-					? metadata.actionCount
-					: null,
-			requestCount:
-				typeof metadata.requestCount === "number" &&
-				Number.isFinite(metadata.requestCount)
-					? metadata.requestCount
-					: null,
-		};
-	} catch {
-		return { durationMs: null, actionCount: null, requestCount: null };
-	}
-};
 
 const ensureDefaultEvidenceTags = async (
 	db: BackendDb,
@@ -2040,33 +1961,9 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								organizationId: resolvedOrg.orgId,
 								role: resolvedOrg.role,
 							}),
-							db.query.evidences.findFirst({
-								where: and(
-									eq(evidences.id, params.id),
-									eq(evidences.orgId, resolvedOrg.orgId),
-									isNull(evidences.deletedAt),
-								),
-								// The viewer has no use for the thumbnail, the largest column here.
-								columns: {
-									id: true,
-									orgId: true,
-									title: true,
-									sourceType: true,
-									sourceExternalId: true,
-									sourceMetadata: true,
-									thumbnailMimeType: true,
-									createdBy: true,
-									createdAt: true,
-									updatedAt: true,
-								},
-								with: {
-									artifacts: { orderBy: desc(evidenceArtifacts.createdAt) },
-									tags: {
-										with: {
-											tag: { columns: { id: true, name: true, color: true } },
-										},
-									},
-								},
+							loadPlaybackEvidence(db, {
+								evidenceId: params.id,
+								orgId: resolvedOrg.orgId,
 							}),
 						]);
 						if (
@@ -2090,29 +1987,11 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								404,
 							);
 						}
-						const { artifacts, tags, ...summary } = evidence;
-						const ready = artifacts.filter(
-							(artifact) => artifact.uploadStatus === "uploaded",
+						const playback = await createEvidencePlayback(
+							{ storageRegistry, archiveCompactor },
+							evidence,
 						);
-						const recordings = ready.filter(
-							(artifact) => artifact.kind === "recording",
-						);
-						const video =
-							recordings.find((artifact) =>
-								[
-									"video/mp4",
-									"application/x-mpegURL",
-									"application/vnd.apple.mpegurl",
-								].includes(artifact.mimeType),
-							) ??
-							recordings.find(
-								(artifact) => artifact.mimeType === "video/webm",
-							) ??
-							recordings[0];
-						const archive = ready.find(
-							(artifact) => artifact.kind === "network-log",
-						);
-						if (!video || !archive) {
+						if (playback.status === "not_ready") {
 							set.status = 409;
 							return createApiError(
 								requestId,
@@ -2121,12 +2000,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								409,
 							);
 						}
-						const storages = await Promise.all(
-							[video, archive].map((artifact) =>
-								storageRegistry.forArtifact(artifact),
-							),
-						);
-						if (!storages.every(canSignReadUrls)) {
+						if (playback.status === "storage_unavailable") {
 							set.status = 503;
 							return createApiError(
 								requestId,
@@ -2135,28 +2009,6 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								503,
 							);
 						}
-						const readUrls = await Promise.all(
-							[video, archive].map(async (artifact, index) => {
-								const storage =
-									storages[index] ?? storageRegistry.defaultStorage;
-								const signed = await storage.createReadUrl({
-									key: artifact.s3Key,
-									responseContentType: artifact.mimeType,
-								});
-								return {
-									artifactId: artifact.id,
-									url: signed.url,
-									expiresAt: signed.expiresAt,
-									renewAfterMs: Math.max(
-										30_000,
-										signed.ttlSeconds * 1000 * 0.7,
-									),
-								};
-							}),
-						);
-						// Older archives get smaller in the background; this open still reads the
-						// current object.
-						archiveCompactor?.schedule(archive);
 						// The audit entry is written after the response is sent; the links do not wait on it.
 						void recordOrganizationActivity(db, {
 							organizationId: resolvedOrg.orgId,
@@ -2164,7 +2016,12 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							action: "evidence.download_url.created",
 							entity: evidenceActivityEntity(evidence.id),
 							message: "Created evidence playback links",
-							metadata: { artifactIds: [video.id, archive.id] },
+							metadata: {
+								artifactIds: [
+									playback.videoArtifactId,
+									playback.archiveArtifactId,
+								],
+							},
 							ipAddress: getRequestIpAddress(request),
 						}).catch((error: unknown) => {
 							requestLogger.warn(
@@ -2177,25 +2034,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								"failed to record evidence playback activity",
 							);
 						});
-						return {
-							evidence: {
-								...summary,
-								thumbnailBase64: null,
-								...parseEvidenceStats(summary.sourceMetadata),
-								status: deriveEvidenceStatus(artifacts),
-								tags: tags.map((assignment) => assignment.tag),
-								createdByProfile: null,
-							},
-							artifacts: artifacts.map(
-								({
-									s3Key: _storageKey,
-									storageId: _storageId,
-									compactionVersion: _compactionVersion,
-									...artifact
-								}) => artifact,
-							),
-							readUrls,
-						};
+						return playback.body;
 					},
 				)
 				.get(

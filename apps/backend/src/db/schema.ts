@@ -109,6 +109,7 @@ export {
 	shareLinkScopeTypeSchema,
 	shareLinks,
 } from "./tables/share-links";
+export { slackInstallations, slackUserLinks } from "./tables/slack";
 export {
 	testCaseDatasets,
 	testCaseEvidences,
