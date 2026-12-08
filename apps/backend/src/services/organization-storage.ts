@@ -40,6 +40,7 @@ import {
 	formatClerkDisplayName,
 	resolveClerkUserProfile,
 } from "./clerk-user-profile";
+import { getDailyUploadQuota } from "./daily-upload-quota";
 import { withBusyRetry } from "./db-busy";
 import { recordOrganizationActivity } from "./organization-activity";
 import {
@@ -621,19 +622,21 @@ export const createOrganizationStorageService = (input: {
 			orgId: string;
 			canManage: boolean;
 		}): Promise<OrganizationStorageOverview> => {
-			const [settings, usage, storageRows, transfers] = await Promise.all([
-				getSettings(args.orgId),
-				usageByStorage(args.orgId),
-				db.query.organizationStorages.findMany({
-					where: eq(organizationStorages.orgId, args.orgId),
-					orderBy: organizationStorages.createdAt,
-				}),
-				db.query.organizationStorageTransfers.findMany({
-					where: eq(organizationStorageTransfers.orgId, args.orgId),
-					orderBy: desc(organizationStorageTransfers.createdAt),
-					limit: 6,
-				}),
-			]);
+			const [settings, usage, quota, storageRows, transfers] =
+				await Promise.all([
+					getSettings(args.orgId),
+					usageByStorage(args.orgId),
+					getDailyUploadQuota(db, args.orgId, now()),
+					db.query.organizationStorages.findMany({
+						where: eq(organizationStorages.orgId, args.orgId),
+						orderBy: organizationStorages.createdAt,
+					}),
+					db.query.organizationStorageTransfers.findMany({
+						where: eq(organizationStorageTransfers.orgId, args.orgId),
+						orderBy: desc(organizationStorageTransfers.createdAt),
+						limit: 6,
+					}),
+				]);
 			const active = transfers.find((transfer) =>
 				(ACTIVE_TRANSFER_STATUSES as readonly string[]).includes(
 					transfer.status,
@@ -646,6 +649,11 @@ export const createOrganizationStorageService = (input: {
 				defaultStorageUsage: usage.get(null) ?? {
 					bytes: 0,
 					artifactCount: 0,
+				},
+				dailyUploadQuota: {
+					usedBytes: quota.usedBytes,
+					limitBytes: quota.limitBytes,
+					resetsAt: quota.resetsAt,
 				},
 				// Removed storages stay listed while artifacts still point at them.
 				storages: storageRows

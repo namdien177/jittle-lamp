@@ -25,6 +25,7 @@ import { useAccountProfile } from "../queries";
 import { storageApi, storageKeys, useStorageImpact, useStorageMutation, useStorageOverview, useStorageUsage } from "../storage-api";
 import {
   corsRuleFor,
+  dailyUploadMeter,
   formatBytes,
   formatShare,
   kindShareRows,
@@ -33,6 +34,7 @@ import {
   storagePeriods,
   storageShareRows,
   usageBars,
+  type DailyUploadMeter,
   type StoragePeriodId,
   type StorageShareRow
 } from "../storage-report";
@@ -155,6 +157,88 @@ function UsageChart(props: { report: NonNullable<ReturnType<typeof useStorageUsa
   );
 }
 
+const meterFillClass: Record<DailyUploadMeter["tone"], string> = {
+  normal: "bg-primary",
+  warning: "bg-warning",
+  reached: "bg-destructive"
+};
+
+const meterStatusClass: Record<DailyUploadMeter["tone"], string> = {
+  normal: "text-muted-foreground",
+  warning: "text-warning",
+  reached: "text-destructive"
+};
+
+function formatResetTime(epochMs: number): string {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(epochMs);
+}
+
+function meterStatus(meter: DailyUploadMeter): string {
+  // Nothing left: say so instead of "0 B left".
+  if (meter.tone === "reached") return "Limit reached";
+  return `${meter.leftLabel} left`;
+}
+
+function meterNote(meter: DailyUploadMeter, resetTime: string): string {
+  // Uploads are refused: say when they work again.
+  if (meter.tone === "reached") return `New uploads to JittleLamp storage are refused until ${resetTime}. Your own storages have no daily limit.`;
+  return "Only uploads to JittleLamp storage count. Your own storages have no daily limit.";
+}
+
+function meterFillPercent(ratio: number): number {
+  // Nothing uploaded: an empty track.
+  if (ratio === 0) return 0;
+  // Keep a sliver visible for a few bytes against gigabytes.
+  return Math.max(ratio * 100, 1);
+}
+
+// Today's uploads to the JittleLamp storage against the organisation's daily limit.
+function DailyUploadQuotaMeter(props: { quota: OrganizationStorageOverview["dailyUploadQuota"] }): React.JSX.Element {
+  const meter = dailyUploadMeter(props.quota);
+  const resetTime = formatResetTime(props.quota.resetsAt);
+  const fillPercent = meterFillPercent(meter.ratio);
+  return (
+    <section aria-labelledby="daily-upload-quota" className="grid gap-2.5 rounded-md border border-border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id="daily-upload-quota" className="text-xs font-medium text-muted-foreground">
+          Uploaded today
+        </h3>
+        <p className="text-xs tabular-nums text-muted-foreground">Resets at {resetTime}</p>
+      </div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="font-display text-2xl font-bold tabular-nums">
+          <span className={cn(meter.tone === "reached" && "text-destructive")}>{meter.usedLabel}</span>
+          <span className="ml-1.5 text-base font-medium text-muted-foreground">of {meter.limitLabel}</span>
+        </p>
+        <p className={cn("text-sm font-medium tabular-nums", meterStatusClass[meter.tone])}>{meterStatus(meter)}</p>
+      </div>
+      <div
+        role="meter"
+        aria-labelledby="daily-upload-quota"
+        aria-valuemin={0}
+        aria-valuemax={props.quota.limitBytes}
+        aria-valuenow={Math.min(props.quota.usedBytes, props.quota.limitBytes)}
+        aria-valuetext={`${meter.usedLabel} of ${meter.limitLabel} used`}
+        className="h-2 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full transition-[width,background-color] duration-300 ease-(--ease-out) motion-reduce:transition-none", meterFillClass[meter.tone])}
+          style={{ width: `${fillPercent}%` }}
+        />
+      </div>
+      <p className="text-sm text-muted-foreground">{meterNote(meter, resetTime)}</p>
+    </section>
+  );
+}
+
+function DailyUploadQuotaSection(props: { overview: ReturnType<typeof useStorageOverview> }): React.JSX.Element | null {
+  // Same height as the meter, so the statistics below do not jump when it loads.
+  if (props.overview.isPending) return <Skeleton className="h-32" />;
+  // The overview error is shown with the storage configuration below.
+  if (!props.overview.data) return null;
+  return <DailyUploadQuotaMeter quota={props.overview.data.dailyUploadQuota} />;
+}
+
 export function OrgStorageTab(): React.JSX.Element {
   const { orgId } = useOutletContext<OrgOutletContext>();
   const [periodId, setPeriodId] = useState<StoragePeriodId>("30d");
@@ -198,6 +282,8 @@ export function OrgStorageTab(): React.JSX.Element {
           ))}
         </div>
       </div>
+
+      <DailyUploadQuotaSection overview={overview} />
 
       <ErrorNote error={usage.error} />
       {usage.isPending ? (

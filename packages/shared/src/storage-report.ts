@@ -1,5 +1,6 @@
 import {
   formatBytes,
+  type OrganizationStorageOverview,
   type StorageArtifactKind,
   type StorageUsageGranularity,
   type StorageUsageReport
@@ -115,6 +116,47 @@ export function formatShare(value: number): string {
   if (value === 0) return "0%";
   if (value < 0.001) return "<0.1%";
   return `${(value * 100).toFixed(value < 0.1 ? 1 : 0)}%`;
+}
+
+export type DailyUploadMeterTone = "normal" | "warning" | "reached";
+
+export type DailyUploadMeter = {
+  // Share of the limit used, 0..1.
+  ratio: number;
+  tone: DailyUploadMeterTone;
+  usedLabel: string;
+  limitLabel: string;
+  leftLabel: string;
+};
+
+// The meter turns amber once three quarters of the day's limit is used.
+const DAILY_UPLOAD_WARNING_RATIO = 0.75;
+
+// Limits are round numbers: "8 GB" and "100 MB" read better than "8.00 GB" and "100.0 MB".
+function formatLimitBytes(bytes: number): string {
+  const gigabyte = 1024 * 1024 * 1024;
+  const megabyte = 1024 * 1024;
+  if (bytes % gigabyte === 0) return `${bytes / gigabyte} GB`;
+  if (bytes % megabyte === 0 && bytes < gigabyte) return `${bytes / megabyte} MB`;
+  return formatBytes(bytes);
+}
+
+function dailyUploadMeterTone(usedBytes: number, limitBytes: number): DailyUploadMeterTone {
+  // Uploads are refused once nothing is left.
+  if (usedBytes >= limitBytes) return "reached";
+  if (usedBytes / limitBytes >= DAILY_UPLOAD_WARNING_RATIO) return "warning";
+  return "normal";
+}
+
+export function dailyUploadMeter(quota: OrganizationStorageOverview["dailyUploadQuota"]): DailyUploadMeter {
+  const leftBytes = Math.max(quota.limitBytes - quota.usedBytes, 0);
+  return {
+    ratio: Math.min(quota.usedBytes / quota.limitBytes, 1),
+    tone: dailyUploadMeterTone(quota.usedBytes, quota.limitBytes),
+    usedLabel: formatBytes(quota.usedBytes),
+    limitLabel: formatLimitBytes(quota.limitBytes),
+    leftLabel: formatBytes(leftBytes)
+  };
 }
 
 // CORS rule the bucket needs so browsers can play presigned URLs from the web app.

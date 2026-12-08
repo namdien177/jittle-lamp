@@ -2,6 +2,7 @@
 export {
   artifactKindLabels,
   corsRuleFor,
+  dailyUploadMeter,
   formatBucketLabel,
   formatBytes,
   formatShare,
@@ -11,6 +12,7 @@ export {
   storagePeriods,
   storageShareRows,
   usageBars,
+  type DailyUploadMeter,
   type StoragePeriodId,
   type StorageShareRow,
   type UsageBar
