@@ -132,15 +132,6 @@ export type DailyUploadMeter = {
 // The meter turns amber once three quarters of the day's limit is used.
 const DAILY_UPLOAD_WARNING_RATIO = 0.75;
 
-// Limits are round numbers: "8 GB" and "100 MB" read better than "8.00 GB" and "100.0 MB".
-function formatLimitBytes(bytes: number): string {
-  const gigabyte = 1024 * 1024 * 1024;
-  const megabyte = 1024 * 1024;
-  if (bytes % gigabyte === 0) return `${bytes / gigabyte} GB`;
-  if (bytes % megabyte === 0 && bytes < gigabyte) return `${bytes / megabyte} MB`;
-  return formatBytes(bytes);
-}
-
 function dailyUploadMeterTone(usedBytes: number, limitBytes: number): DailyUploadMeterTone {
   // Uploads are refused once nothing is left.
   if (usedBytes >= limitBytes) return "reached";
@@ -154,7 +145,7 @@ export function dailyUploadMeter(quota: OrganizationStorageOverview["dailyUpload
     ratio: Math.min(quota.usedBytes / quota.limitBytes, 1),
     tone: dailyUploadMeterTone(quota.usedBytes, quota.limitBytes),
     usedLabel: formatBytes(quota.usedBytes),
-    limitLabel: formatLimitBytes(quota.limitBytes),
+    limitLabel: formatBytes(quota.limitBytes),
     leftLabel: formatBytes(leftBytes)
   };
 }

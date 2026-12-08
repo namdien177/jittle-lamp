@@ -80,13 +80,12 @@ describe("storage contract", () => {
   it("colours the daily upload meter by how much of the limit is used", () => {
     const GB = 1024 * 1024 * 1024;
     const meter = (usedBytes: number, limitBytes = 8 * GB) => dailyUploadMeter({ usedBytes, limitBytes, resetsAt: 0 });
-    expect(meter(0)).toMatchObject({ ratio: 0, tone: "normal", usedLabel: "0 B", limitLabel: "8 GB", leftLabel: "8.00 GB" });
+    expect(meter(0)).toMatchObject({ ratio: 0, tone: "normal", usedLabel: "0 B", limitLabel: "8.00 GB", leftLabel: "8.00 GB" });
     expect(meter(6 * GB - 1).tone).toBe("normal");
     expect(meter(6 * GB).tone).toBe("warning");
     expect(meter(8 * GB - 1).tone).toBe("warning");
     expect(meter(8 * GB)).toMatchObject({ ratio: 1, tone: "reached", leftLabel: "0 B" });
     // Usage above a lowered limit keeps the meter full.
     expect(meter(9 * GB)).toMatchObject({ ratio: 1, tone: "reached", leftLabel: "0 B" });
-    expect(meter(0, 100 * 1024 * 1024).limitLabel).toBe("100 MB");
   });
 });

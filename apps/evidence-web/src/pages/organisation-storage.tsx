@@ -192,7 +192,7 @@ function meterFillPercent(ratio: number): number {
   return Math.max(ratio * 100, 1);
 }
 
-// Today's uploads to the JittleLamp storage against the organisation's daily limit.
+// Uploads to the JittleLamp storage since 00:00 UTC against the organisation's daily limit.
 function DailyUploadQuotaMeter(props: { quota: OrganizationStorageOverview["dailyUploadQuota"] }): React.JSX.Element {
   const meter = dailyUploadMeter(props.quota);
   const resetTime = formatResetTime(props.quota.resetsAt);
@@ -201,7 +201,7 @@ function DailyUploadQuotaMeter(props: { quota: OrganizationStorageOverview["dail
     <section aria-labelledby="daily-upload-quota" className="grid gap-2.5 rounded-md border border-border bg-card px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 id="daily-upload-quota" className="text-xs font-medium text-muted-foreground">
-          Uploaded today
+          Daily upload limit
         </h3>
         <p className="text-xs tabular-nums text-muted-foreground">Resets at {resetTime}</p>
       </div>
