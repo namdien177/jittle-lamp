@@ -14,7 +14,10 @@ import {
 	users,
 } from "../src/db/schema";
 import type { ArtifactStorage } from "../src/services/artifact-storage";
-import { ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES } from "../src/services/daily-upload-quota";
+import {
+	ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES,
+	startOfUtcDay,
+} from "../src/services/daily-upload-quota";
 import { recordStorageDailyUsage } from "../src/services/organization-storage";
 import { createStorageTransferWorker } from "../src/services/storage-transfer";
 import { ensureUserAndPersonalOrganization } from "../src/services/user-provisioning";
@@ -307,6 +310,12 @@ describe("organization storage", () => {
 		expect(overview.status).toBe(200);
 		expect(overview.json.canManage).toBe(false);
 		expect(overview.json.defaultStorageUsage.bytes).toBe(150);
+		// Today's uploads to the JittleLamp storage count, including evidence in the bin.
+		expect(overview.json.dailyUploadQuota).toEqual({
+			usedBytes: 150,
+			limitBytes: ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES,
+			resetsAt: startOfUtcDay(now) + 24 * 60 * 60 * 1000,
+		});
 
 		const denied = await ctx.call("POST", `/orgs/${ctx.org.id}/storages`, {
 			token: ctx.developerToken,
