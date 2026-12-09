@@ -77,10 +77,13 @@ fn main() {
     }
 }
 
-/// `target/<profile>` from `target/<profile>/build/<package>-<hash>/out`.
+/// `target/<profile>`: the parent of the nearest `build` directory above `OUT_DIR`. Cargo 1.99
+/// and older use `build/<package>-<hash>/out`; Cargo 1.100 uses `build/<package>/<hash>/out`.
 fn profile_dir(out_dir: &Path) -> Option<PathBuf> {
-    let build = out_dir.parent()?.parent()?;
-    (build.file_name()? == "build").then(|| build.parent().map(Path::to_path_buf))?
+    let build = out_dir
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))?;
+    build.parent().map(Path::to_path_buf)
 }
 
 fn sdk_path() -> Option<PathBuf> {
