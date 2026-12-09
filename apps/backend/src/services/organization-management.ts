@@ -22,6 +22,7 @@ import {
 	users,
 } from "../db/schema";
 import {
+	type ClerkUserProfile,
 	fallbackClerkUserProfile,
 	formatClerkDisplayName,
 	resolveClerkUserProfile,
@@ -36,7 +37,10 @@ import {
 	parsePermissions,
 	serializePermissions,
 } from "./organization-permissions";
-import type { BackendDb } from "./user-provisioning";
+import {
+	type BackendDb,
+	ensureUserAndPersonalOrganization,
+} from "./user-provisioning";
 
 export type OrganizationSummary = {
 	id: string;
@@ -1148,6 +1152,145 @@ export const lookupInvitationCode = async (
 	};
 };
 
+type InvitationReadDb = Pick<BackendDb, "query">;
+
+type AcceptableInvitation =
+	| {
+			kind: "email-invitation";
+			invitation: { id: string; organizationId: string; role: string };
+	  }
+	| {
+			kind: "invitation-code";
+			code: {
+				id: string;
+				organizationId: string;
+				role: string;
+				guestExpiresAfterDays: number | null;
+			};
+	  };
+
+/**
+ * Finds the pending email invitation or invitation code behind `token` and checks the code's
+ * lock, expiry, password and email domain. Throws with a message for the person joining when
+ * it cannot be accepted. Writes nothing.
+ */
+export const findAcceptableInvitation = async (
+	db: InvitationReadDb,
+	args: {
+		token: string;
+		userEmail?: string | null;
+		password?: string | undefined;
+		now: number;
+	},
+): Promise<AcceptableInvitation> => {
+	const tokenHash = await hashInvitationToken(args.token);
+	const invitation = await db.query.organizationInvitations.findFirst({
+		where: and(
+			eq(organizationInvitations.tokenHash, tokenHash),
+			eq(organizationInvitations.status, "pending"),
+			gt(organizationInvitations.expiresAt, args.now),
+		),
+		columns: {
+			id: true,
+			organizationId: true,
+			role: true,
+		},
+	});
+	// A pending email invitation is accepted by its token alone.
+	if (invitation) {
+		return { kind: "email-invitation", invitation };
+	}
+
+	const code = await db.query.organizationInvitationCodes.findFirst({
+		where: eq(organizationInvitationCodes.codeHash, tokenHash),
+		columns: {
+			id: true,
+			organizationId: true,
+			role: true,
+			passwordHash: true,
+			emailDomain: true,
+			expiresAt: true,
+			guestExpiresAfterDays: true,
+			lockedAt: true,
+		},
+	});
+	if (
+		!code ||
+		code.lockedAt ||
+		(code.expiresAt !== null && code.expiresAt <= args.now)
+	) {
+		throw new Error("Invitation is invalid, expired, or locked.");
+	}
+	if (code.passwordHash) {
+		if (!args.password)
+			throw new Error("This invitation code requires a password.");
+		const incomingHash = await hashInvitationCodePassword(
+			args.token,
+			args.password,
+		);
+		if (incomingHash !== code.passwordHash) {
+			throw new Error("Invitation code password is incorrect.");
+		}
+	}
+	if (code.emailDomain) {
+		const email = args.userEmail?.trim().toLowerCase() ?? "";
+		if (!email.endsWith(`@${code.emailDomain}`)) {
+			throw new Error(
+				`This invitation code only accepts ${code.emailDomain} email addresses.`,
+			);
+		}
+	}
+	return { kind: "invitation-code", code };
+};
+
+/** Whether `email` has a pending, unexpired invitation from any organisation. */
+export const hasPendingEmailInvitation = async (
+	db: InvitationReadDb,
+	email: string | null,
+): Promise<boolean> => {
+	const normalizedEmail = email?.trim().toLowerCase() ?? "";
+	// Without an email address there is nothing to match an invitation against.
+	if (!normalizedEmail) return false;
+	const invitation = await db.query.organizationInvitations.findFirst({
+		where: and(
+			sql`lower(${organizationInvitations.email}) = ${normalizedEmail}`,
+			eq(organizationInvitations.status, "pending"),
+			gt(organizationInvitations.expiresAt, Date.now()),
+		),
+		columns: { id: true },
+	});
+	return invitation !== undefined;
+};
+
+/**
+ * Registers a signed-in Clerk user who holds an invitation they can accept: creates their
+ * account and personal organisation and returns the account id. Throws, creating nothing,
+ * when the invitation cannot be accepted.
+ */
+export const registerInvitedClerkUser = async (
+	db: BackendDb,
+	args: {
+		clerkUserId: string;
+		token: string;
+		password: string | undefined;
+		userProfile: ClerkUserProfile;
+	},
+): Promise<string> => {
+	await findAcceptableInvitation(db, {
+		token: args.token,
+		userEmail: args.userProfile.email,
+		now: Date.now(),
+		password: args.password,
+	});
+	const provisioned = await ensureUserAndPersonalOrganization(db, {
+		clerkUserId: args.clerkUserId,
+		source: "invitation-accept",
+		rawPayload: { userId: args.clerkUserId },
+		userProfile: args.userProfile,
+	});
+	return provisioned.userId;
+};
+
 export const acceptInvitationByToken = async (
 	db: BackendDb,
 	args: {
@@ -1162,23 +1305,12 @@ export const acceptInvitationByToken = async (
 	invitationId: string;
 	status: "accepted" | "pending_approval";
 }> => {
-	const tokenHash = await hashInvitationToken(args.token);
 	const now = Date.now();
 
 	return db.transaction(async (tx) => {
-		const invitation = await tx.query.organizationInvitations.findFirst({
-			where: and(
-				eq(organizationInvitations.tokenHash, tokenHash),
-				eq(organizationInvitations.status, "pending"),
-				gt(organizationInvitations.expiresAt, now),
-			),
-			columns: {
-				id: true,
-				organizationId: true,
-				role: true,
-			},
-		});
-		if (invitation) {
+		const acceptable = await findAcceptableInvitation(tx, { ...args, now });
+		if (acceptable.kind === "email-invitation") {
+			const { invitation } = acceptable;
 			const role = normalizeOrganizationRoleKey(invitation.role);
 
 			await tx
@@ -1213,46 +1345,7 @@ export const acceptInvitationByToken = async (
 			};
 		}
 
-		const code = await tx.query.organizationInvitationCodes.findFirst({
-			where: eq(organizationInvitationCodes.codeHash, tokenHash),
-			columns: {
-				id: true,
-				organizationId: true,
-				role: true,
-				passwordHash: true,
-				emailDomain: true,
-				expiresAt: true,
-				guestExpiresAfterDays: true,
-				lockedAt: true,
-			},
-		});
-		if (
-			!code ||
-			code.lockedAt ||
-			(code.expiresAt !== null && code.expiresAt <= now)
-		) {
-			throw new Error("Invitation is invalid, expired, or locked.");
-		}
-		if (code.passwordHash) {
-			if (!args.password)
-				throw new Error("This invitation code requires a password.");
-			const incomingHash = await hashInvitationCodePassword(
-				args.token,
-				args.password,
-			);
-			if (incomingHash !== code.passwordHash) {
-				throw new Error("Invitation code password is incorrect.");
-			}
-		}
-		if (code.emailDomain) {
-			const email = args.userEmail?.trim().toLowerCase() ?? "";
-			if (!email.endsWith(`@${code.emailDomain}`)) {
-				throw new Error(
-					`This invitation code only accepts ${code.emailDomain} email addresses.`,
-				);
-			}
-		}
-
+		const { code } = acceptable;
 		const role = normalizeOrganizationRoleKey(code.role);
 		const guestExpiresAt = code.guestExpiresAfterDays
 			? now + code.guestExpiresAfterDays * 24 * 60 * 60 * 1000

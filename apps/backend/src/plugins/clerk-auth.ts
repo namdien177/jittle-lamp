@@ -14,11 +14,16 @@ import {
 	readAiBearerToken,
 	verifyAiUserAccess,
 } from "../services/ai-user-access";
-import { resolveClerkUserProfile } from "../services/clerk-user-profile";
+import {
+	type ClerkUserProfile,
+	resolveClerkUserProfile,
+} from "../services/clerk-user-profile";
 import { verifyDesktopAuthSessionToken } from "../services/desktop-auth";
+import { hasPendingEmailInvitation } from "../services/organization-management";
 import {
 	type BackendDb,
 	ensureUserAndPersonalOrganization,
+	findLocalUserIdByClerkUserId,
 } from "../services/user-provisioning";
 import type { CorePlugin } from "./core";
 
@@ -323,47 +328,30 @@ const fail = (
 	body: ReturnType<typeof createApiError>,
 ): RequestAuthResult => ({ ok: false, status: code, body });
 
-// The body of the `auth` macro, reusable by routes that also accept other bearer tokens
-// (automation API tokens on test-case routes).
-export const resolveRequestAuthContext = async ({
-	db,
-	request,
-	requestId,
-	requestLogger,
-	runtime,
-}: {
+type AuthRequestInput = {
 	db: BackendDb | null;
 	request: Request;
 	requestId: string;
 	requestLogger: Logger;
 	runtime: RuntimeConfig;
-}): Promise<RequestAuthResult> => {
-	if (!readSessionToken(request)) {
-		return fail(
-			401,
-			createApiError(
-				requestId,
-				"AUTH_UNAUTHENTICATED",
-				"Authentication required",
-				401,
-			),
-		);
-	}
+};
 
-	if (readAiBearerToken(request)) {
-		if (!db) {
-			return fail(503, createDbUnavailableError(requestId));
-		}
-		const access = await verifyAiUserAccess(db, request);
-		if (!access.ok) {
-			return fail(
-				access.status,
-				createApiError(requestId, access.code, access.message, access.status),
-			);
-		}
-		return { ok: true, authContext: access.authContext };
-	}
+const createUnauthenticatedError = (requestId: string) =>
+	createApiError(
+		requestId,
+		"AUTH_UNAUTHENTICATED",
+		"Authentication required",
+		401,
+	);
 
+// Verifies the Clerk or device session on the request; says nothing about the local account.
+const authenticateSession = async ({
+	db,
+	request,
+	requestId,
+	requestLogger,
+	runtime,
+}: AuthRequestInput): Promise<RequestAuthResult> => {
 	if (!runtime.clerkSecretKey && !runtime.clerkJwtKey && !runtime.secret) {
 		return fail(
 			500,
@@ -393,20 +381,95 @@ export const resolveRequestAuthContext = async ({
 	}
 
 	if (!authContext) {
-		return fail(
-			401,
-			createApiError(
-				requestId,
-				"AUTH_UNAUTHENTICATED",
-				"Authentication required",
-				401,
-			),
-		);
+		return fail(401, createUnauthenticatedError(requestId));
 	}
+	return { ok: true, authContext };
+};
+
+// Looks the Clerk profile up at most once per request, and only when something needs it.
+const createClerkProfileLoader = (
+	runtime: RuntimeConfig,
+	clerkUserId: string,
+	requestLogger: Logger,
+) => {
+	let pending: Promise<ClerkUserProfile | null> | null = null;
+	const load = (): Promise<ClerkUserProfile | null> =>
+		resolveClerkUserProfile(runtime, clerkUserId).catch((error) => {
+			requestLogger.warn(
+				{ err: error, clerkUserId },
+				"failed to resolve Clerk user profile during provisioning",
+			);
+			return null;
+		});
+	return () => {
+		pending ??= load();
+		return pending;
+	};
+};
+
+// The body of the `auth` macro, reusable by routes that also accept other bearer tokens
+// (automation API tokens on test-case routes).
+export const resolveRequestAuthContext = async (
+	input: AuthRequestInput,
+): Promise<RequestAuthResult> => {
+	const { db, request, requestId, requestLogger, runtime } = input;
+	if (!readSessionToken(request)) {
+		return fail(401, createUnauthenticatedError(requestId));
+	}
+
+	if (readAiBearerToken(request)) {
+		if (!db) {
+			return fail(503, createDbUnavailableError(requestId));
+		}
+		const access = await verifyAiUserAccess(db, request);
+		if (!access.ok) {
+			return fail(
+				access.status,
+				createApiError(requestId, access.code, access.message, access.status),
+			);
+		}
+		return { ok: true, authContext: access.authContext };
+	}
+
+	const session = await authenticateSession(input);
+	if (!session.ok) {
+		return session;
+	}
+	const { authContext } = session;
 
 	try {
 		if (!db) {
 			return { ok: true, authContext };
+		}
+
+		const loadClerkProfile = createClerkProfileLoader(
+			runtime,
+			authContext.userId,
+			requestLogger,
+		);
+		const localUserId = await findLocalUserIdByClerkUserId(
+			db,
+			authContext.userId,
+		);
+		// Registration is invite-only. A new account registers here only with a pending email
+		// invitation; join links register it through POST /orgs/invitations/accept.
+		if (!localUserId) {
+			const profile = await loadClerkProfile();
+			const invited = await hasPendingEmailInvitation(
+				db,
+				profile?.email ?? null,
+			);
+			if (!invited) {
+				return fail(
+					403,
+					createApiError(
+						requestId,
+						"AUTH_INVITE_REQUIRED",
+						"Jittle Lamp is invite-only. Ask an organisation owner for an invitation.",
+						403,
+					),
+				);
+			}
 		}
 
 		const provisioned = await ensureUserAndPersonalOrganization(db, {
@@ -415,14 +478,7 @@ export const resolveRequestAuthContext = async ({
 			// Resolved lazily: only a brand-new user triggers the Clerk
 			// profile lookup, so existing users avoid a per-request Clerk
 			// API round-trip.
-			userProfile: () =>
-				resolveClerkUserProfile(runtime, authContext.userId).catch((error) => {
-					requestLogger.warn(
-						{ err: error, clerkUserId: authContext.userId },
-						"failed to resolve Clerk user profile during provisioning",
-					);
-					return null;
-				}),
+			userProfile: loadClerkProfile,
 			rawPayload: {
 				userId: authContext.userId,
 				orgId: authContext.orgId,
@@ -462,6 +518,35 @@ export const resolveRequestAuthContext = async ({
 	}
 };
 
+/**
+ * The body of the `signedIn` macro: a verified Clerk or device session whose local account may
+ * not exist yet. `localUserId` is null for someone who has not registered; only the invitation
+ * routes use it, so an invited person can register by accepting.
+ */
+const resolveSignedInAuthContext = async (
+	input: AuthRequestInput,
+): Promise<RequestAuthResult> => {
+	if (!readSessionToken(input.request)) {
+		return fail(401, createUnauthenticatedError(input.requestId));
+	}
+	// AI tokens act for an account that already exists; the invitation routes do not take them.
+	if (readAiBearerToken(input.request)) {
+		return fail(401, createUnauthenticatedError(input.requestId));
+	}
+	const session = await authenticateSession(input);
+	if (!session.ok) {
+		return session;
+	}
+	if (!input.db) {
+		return fail(503, createDbUnavailableError(input.requestId));
+	}
+	const localUserId = await findLocalUserIdByClerkUserId(
+		input.db,
+		session.authContext.userId,
+	);
+	return { ok: true, authContext: { ...session.authContext, localUserId } };
+};
+
 export const createClerkAuthPlugin = (core: CorePlugin) =>
 	new Elysia({ name: "clerk-auth" }).use(core).macro({
 		auth: {
@@ -476,6 +561,30 @@ export const createClerkAuthPlugin = (core: CorePlugin) =>
 			},
 			async derive({ db, request, requestId, requestLogger, runtime }) {
 				const result = await resolveRequestAuthContext({
+					db,
+					request,
+					requestId,
+					requestLogger,
+					runtime,
+				});
+				if (!result.ok) {
+					return status(result.status, result.body);
+				}
+				return { authContext: result.authContext };
+			},
+		},
+		signedIn: {
+			detail: {
+				security: [{ clerkSession: [] }],
+			},
+			response: {
+				401: apiErrorSchema,
+				403: apiErrorSchema,
+				500: apiErrorSchema,
+				503: apiErrorSchema,
+			},
+			async derive({ db, request, requestId, requestLogger, runtime }) {
+				const result = await resolveSignedInAuthContext({
 					db,
 					request,
 					requestId,

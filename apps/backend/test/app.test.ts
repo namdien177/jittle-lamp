@@ -47,6 +47,19 @@ import {
 	TEST_APP_SECRET,
 } from "./test-utils";
 
+// Registration is invite-only, so a test's Clerk user is registered before it signs in.
+const registerTestUser = async (databaseUrl: string, clerkUserId: string) => {
+	const db = createDb(databaseUrl);
+	if (!db) {
+		throw new Error("Database was not created");
+	}
+	await ensureUserAndPersonalOrganization(db, {
+		clerkUserId,
+		source: "clerk-callback",
+		rawPayload: { userId: clerkUserId },
+	});
+};
+
 describe("env validation", () => {
 	it("requires APP_SECRET in production", () => {
 		expect(() =>
@@ -402,6 +415,7 @@ describe("routes", () => {
 	it("bridges browser Clerk approval into a polled desktop token", async () => {
 		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
 		await applyMigrations(databaseUrl);
+		await registerTestUser(databaseUrl, "user_desktop_auth_bridge");
 		const { privateKey, jwtKey } = await getAuthFixture();
 		const clerkToken = await new SignJWT({ scope: "read write" })
 			.setProtectedHeader({ alg: "RS256" })
@@ -492,6 +506,7 @@ describe("routes", () => {
 	it("bridges browser Clerk approval into a persistent extension token", async () => {
 		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
 		await applyMigrations(databaseUrl);
+		await registerTestUser(databaseUrl, "user_extension_auth_bridge");
 		const { privateKey, jwtKey } = await getAuthFixture();
 		const clerkToken = await new SignJWT({ scope: "read write" })
 			.setProtectedHeader({ alg: "RS256" })
@@ -2787,6 +2802,7 @@ describe("routes", () => {
 	it("mints a desktop token only once per approved flow", async () => {
 		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
 		await applyMigrations(databaseUrl);
+		await registerTestUser(databaseUrl, "user_desktop_single_use");
 		const { privateKey, jwtKey } = await getAuthFixture();
 		const clerkToken = await new SignJWT({ scope: "read write" })
 			.setProtectedHeader({ alg: "RS256" })
@@ -2846,6 +2862,7 @@ describe("routes", () => {
 	it("rejects a revoked device session token", async () => {
 		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
 		await applyMigrations(databaseUrl);
+		await registerTestUser(databaseUrl, "user_desktop_revoke");
 		const db = createDb(databaseUrl);
 		if (!db) {
 			throw new Error("Database was not created");
@@ -2919,6 +2936,7 @@ describe("routes", () => {
 	it("confines extension tokens to evidence scopes", async () => {
 		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
 		await applyMigrations(databaseUrl);
+		await registerTestUser(databaseUrl, "user_extension_scope");
 		const { privateKey, jwtKey } = await getAuthFixture();
 		const clerkToken = await new SignJWT({ scope: "read write" })
 			.setProtectedHeader({ alg: "RS256" })

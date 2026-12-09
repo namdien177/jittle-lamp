@@ -24,7 +24,10 @@ import { createOrganizationStorageRoutes } from "./routes/org-storage";
 import { createOrganizationRoutes } from "./routes/orgs";
 import { createProtectedRoutes } from "./routes/protected";
 import { createRunnerPoolRoutes } from "./routes/runner-pools";
-import { createShareLinkRoutes } from "./routes/share-links";
+import {
+	createPublicShareLinkRoutes,
+	createShareLinkRoutes,
+} from "./routes/share-links";
 import { createTestCaseRoutes } from "./routes/test-cases";
 import { createTestConfigRoutes } from "./routes/test-config";
 import { createTestLiveRoutes } from "./routes/test-live";
@@ -257,6 +260,7 @@ export const createApp = (
 		.use(createEvidenceUploadRoutes(auth))
 		.use(createEvidenceRoutes(auth))
 		.use(createShareLinkRoutes(auth))
+		.use(createPublicShareLinkRoutes(core))
 		.use(createOrganizationRoutes(auth))
 		.use(createOrganizationStorageRoutes(auth, organizationStorage))
 		.use(createMigrationManagementRoutes(auth, organizationMigration))

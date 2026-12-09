@@ -32,6 +32,7 @@ import {
   type ViewerContextMenuState,
   type ViewerEvidenceTag,
   type ViewerDiscussionComment,
+  type ViewerModalProps,
   type ViewerModalRow,
   type ViewerSource
 } from "@jittle-lamp/viewer-react";
@@ -71,6 +72,9 @@ export type EvidenceViewerContentProps = {
   evidenceTags?: ViewerEvidenceTag[];
   availableEvidenceTags?: ViewerEvidenceTag[];
   canUpdateEvidenceTags?: boolean;
+  // Public share-link viewers only watch: no ZIP download and no discussion.
+  canDownloadZip?: boolean;
+  canDiscuss?: boolean;
   evidenceTagsSaving?: boolean;
   onEvidenceTagsChange?: (tagIds: string[]) => void;
   onRenameEvidence?: () => void;
@@ -164,6 +168,8 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
     evidenceTags,
     availableEvidenceTags,
     canUpdateEvidenceTags = false,
+    canDownloadZip = true,
+    canDiscuss = true,
     evidenceTagsSaving = false,
     onEvidenceTagsChange,
     onRenameEvidence,
@@ -528,6 +534,12 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         )
       : null;
 
+  // Watch-only viewers get no ZIP download and no discussion.
+  const downloadProps: Pick<ViewerModalProps, "onDownloadZip"> = {};
+  if (canDownloadZip) downloadProps.onDownloadZip = () => void handleDownloadZip();
+  const discussionProps: Pick<ViewerModalProps, "discussionComments"> = {};
+  if (canDiscuss) discussionProps.discussionComments = discussionComments ?? [];
+
   return (
     <>
       <ViewerModal
@@ -557,7 +569,7 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         {...(onCopyLlmPrompt ? { onCopyLlmPrompt } : {})}
         {...(onCopyLlmPrompt ? { copyingLlmPrompt } : {})}
         {...(onTransferEvidence ? { onTransferEvidence } : {})}
-        onDownloadZip={() => void handleDownloadZip()}
+        {...downloadProps}
         downloadingZip={downloadingZip}
         videoRef={videoRef}
         videoSrc={videoSrc}
@@ -570,9 +582,9 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         notesNotice={null}
         onNotesChange={() => undefined}
         onSaveNotes={() => undefined}
-        discussionComments={discussionComments ?? []}
+        {...discussionProps}
         discussionValue={discussionValue ?? ""}
-        discussionReadOnly={false}
+        discussionReadOnly={!canDiscuss}
         discussionSaving={discussionSaving}
         discussionNotice={discussionNotice ?? null}
         onDiscussionChange={onDiscussionChange ?? (() => undefined)}

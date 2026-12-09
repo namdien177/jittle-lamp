@@ -35,6 +35,12 @@ import {
 	DailyUploadQuotaExceededError,
 } from "../services/daily-upload-quota";
 import {
+	createEvidencePlayback,
+	deriveEvidenceStatus,
+	findPlayableEvidence,
+	parseEvidenceStats,
+} from "../services/evidence-playback";
+import {
 	evidenceActivityEntity,
 	getRequestIpAddress,
 	recordOrganizationActivity,
@@ -234,19 +240,6 @@ const updateEvidenceTagsResponseSchema = t.Object({
 	}),
 });
 
-/**
- * Evidence is "ready" once it has at least one artifact and every artifact has
- * finished uploading; otherwise it is still a draft/in-flight upload. Lets
- * clients distinguish viewable evidence from incomplete upload drafts.
- */
-const deriveEvidenceStatus = (
-	artifacts: { uploadStatus: string }[],
-): "ready" | "pending" =>
-	artifacts.length > 0 &&
-	artifacts.every((artifact) => artifact.uploadStatus === "uploaded")
-		? "ready"
-		: "pending";
-
 const evidenceArtifactSummarySchema = t.Object({
 	id: t.String({ minLength: 1 }),
 	evidenceId: t.String({ minLength: 1 }),
@@ -323,6 +316,18 @@ const artifactReadUrlResponseSchema = t.Object({
 	renewAfterMs: t.Number(),
 });
 
+// Shared with the public share-link unlock, which returns the same playback payload.
+export const evidencePlaybackResponseSchema = t.Object({
+	evidence: loadEvidenceResponseSchema.properties.evidence,
+	artifacts: t.Array(evidenceArtifactSummarySchema),
+	readUrls: t.Array(
+		t.Composite(
+			artifactReadUrlResponseSchema,
+			t.Object({ artifactId: t.String() }),
+		),
+	),
+});
+
 type UploadedBlobMetadata = {
 	bytes: number;
 	checksum: string;
@@ -341,44 +346,6 @@ const defaultEvidenceTags = [
 	{ name: "Smoke Test", color: "#f59e0b" },
 	{ name: "Evidence", color: "#22c55e" },
 ] as const;
-
-const parseEvidenceStats = (
-	sourceMetadata: string | null,
-): {
-	durationMs: number | null;
-	actionCount: number | null;
-	requestCount: number | null;
-} => {
-	if (!sourceMetadata) {
-		return { durationMs: null, actionCount: null, requestCount: null };
-	}
-	try {
-		const metadata = JSON.parse(sourceMetadata) as {
-			durationMs?: unknown;
-			actionCount?: unknown;
-			requestCount?: unknown;
-		};
-		return {
-			durationMs:
-				typeof metadata.durationMs === "number" &&
-				Number.isFinite(metadata.durationMs)
-					? metadata.durationMs
-					: null,
-			actionCount:
-				typeof metadata.actionCount === "number" &&
-				Number.isFinite(metadata.actionCount)
-					? metadata.actionCount
-					: null,
-			requestCount:
-				typeof metadata.requestCount === "number" &&
-				Number.isFinite(metadata.requestCount)
-					? metadata.requestCount
-					: null,
-		};
-	} catch {
-		return { durationMs: null, actionCount: null, requestCount: null };
-	}
-};
 
 const ensureDefaultEvidenceTags = async (
 	db: BackendDb,
@@ -1990,16 +1957,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								"Loads evidence metadata and playback links in one authorized request",
 						},
 						response: {
-							200: t.Object({
-								evidence: loadEvidenceResponseSchema.properties.evidence,
-								artifacts: t.Array(evidenceArtifactSummarySchema),
-								readUrls: t.Array(
-									t.Composite(
-										artifactReadUrlResponseSchema,
-										t.Object({ artifactId: t.String() }),
-									),
-								),
-							}),
+							200: evidencePlaybackResponseSchema,
 							401: apiErrorSchema,
 							403: apiErrorSchema,
 							404: apiErrorSchema,
@@ -2040,33 +1998,9 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								organizationId: resolvedOrg.orgId,
 								role: resolvedOrg.role,
 							}),
-							db.query.evidences.findFirst({
-								where: and(
-									eq(evidences.id, params.id),
-									eq(evidences.orgId, resolvedOrg.orgId),
-									isNull(evidences.deletedAt),
-								),
-								// The viewer has no use for the thumbnail, the largest column here.
-								columns: {
-									id: true,
-									orgId: true,
-									title: true,
-									sourceType: true,
-									sourceExternalId: true,
-									sourceMetadata: true,
-									thumbnailMimeType: true,
-									createdBy: true,
-									createdAt: true,
-									updatedAt: true,
-								},
-								with: {
-									artifacts: { orderBy: desc(evidenceArtifacts.createdAt) },
-									tags: {
-										with: {
-											tag: { columns: { id: true, name: true, color: true } },
-										},
-									},
-								},
+							findPlayableEvidence(db, {
+								evidenceId: params.id,
+								organizationId: resolvedOrg.orgId,
 							}),
 						]);
 						if (
@@ -2090,73 +2024,21 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								404,
 							);
 						}
-						const { artifacts, tags, ...summary } = evidence;
-						const ready = artifacts.filter(
-							(artifact) => artifact.uploadStatus === "uploaded",
-						);
-						const recordings = ready.filter(
-							(artifact) => artifact.kind === "recording",
-						);
-						const video =
-							recordings.find((artifact) =>
-								[
-									"video/mp4",
-									"application/x-mpegURL",
-									"application/vnd.apple.mpegurl",
-								].includes(artifact.mimeType),
-							) ??
-							recordings.find(
-								(artifact) => artifact.mimeType === "video/webm",
-							) ??
-							recordings[0];
-						const archive = ready.find(
-							(artifact) => artifact.kind === "network-log",
-						);
-						if (!video || !archive) {
-							set.status = 409;
+						const playback = await createEvidencePlayback({
+							evidence,
+							tags: evidence.tags.map((assignment) => assignment.tag),
+							storageRegistry,
+							archiveCompactor,
+						});
+						if (!playback.ok) {
+							set.status = playback.status;
 							return createApiError(
 								requestId,
-								"EVIDENCE_NOT_READY",
-								"The recording is still uploading. Try again shortly.",
-								409,
+								playback.code,
+								playback.message,
+								playback.status,
 							);
 						}
-						const storages = await Promise.all(
-							[video, archive].map((artifact) =>
-								storageRegistry.forArtifact(artifact),
-							),
-						);
-						if (!storages.every(canSignReadUrls)) {
-							set.status = 503;
-							return createApiError(
-								requestId,
-								"ARTIFACT_STORAGE_NOT_CONFIGURED",
-								"S3 artifact storage is not configured",
-								503,
-							);
-						}
-						const readUrls = await Promise.all(
-							[video, archive].map(async (artifact, index) => {
-								const storage =
-									storages[index] ?? storageRegistry.defaultStorage;
-								const signed = await storage.createReadUrl({
-									key: artifact.s3Key,
-									responseContentType: artifact.mimeType,
-								});
-								return {
-									artifactId: artifact.id,
-									url: signed.url,
-									expiresAt: signed.expiresAt,
-									renewAfterMs: Math.max(
-										30_000,
-										signed.ttlSeconds * 1000 * 0.7,
-									),
-								};
-							}),
-						);
-						// Older archives get smaller in the background; this open still reads the
-						// current object.
-						archiveCompactor?.schedule(archive);
 						// The audit entry is written after the response is sent; the links do not wait on it.
 						void recordOrganizationActivity(db, {
 							organizationId: resolvedOrg.orgId,
@@ -2164,7 +2046,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							action: "evidence.download_url.created",
 							entity: evidenceActivityEntity(evidence.id),
 							message: "Created evidence playback links",
-							metadata: { artifactIds: [video.id, archive.id] },
+							metadata: { artifactIds: playback.artifactIds },
 							ipAddress: getRequestIpAddress(request),
 						}).catch((error: unknown) => {
 							requestLogger.warn(
@@ -2177,25 +2059,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								"failed to record evidence playback activity",
 							);
 						});
-						return {
-							evidence: {
-								...summary,
-								thumbnailBase64: null,
-								...parseEvidenceStats(summary.sourceMetadata),
-								status: deriveEvidenceStatus(artifacts),
-								tags: tags.map((assignment) => assignment.tag),
-								createdByProfile: null,
-							},
-							artifacts: artifacts.map(
-								({
-									s3Key: _storageKey,
-									storageId: _storageId,
-									compactionVersion: _compactionVersion,
-									...artifact
-								}) => artifact,
-							),
-							readUrls,
-						};
+						return playback.body;
 					},
 				)
 				.get(

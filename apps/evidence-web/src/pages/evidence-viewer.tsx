@@ -20,6 +20,11 @@ import { StatusScreen } from "../components/status-screen";
 import { RequireAuth } from "../components/workspace/require-auth";
 import { EvidenceViewerContent } from "../evidence-viewer-content";
 import {
+  formatEvidenceDocumentTitle,
+  nameArchiveAfterEvidence,
+  resumeVideoFromUrl
+} from "../evidence-viewer-helpers";
+import {
   useAccountProfile,
   useAiAccessTokens,
   useCopyEvidence,
@@ -28,6 +33,7 @@ import {
   useEvidenceComments,
   useEvidenceTags,
   useMoveEvidence,
+  usePublicShareLink,
   useRenameEvidence,
   useRemoteEvidence,
   useShareLinkResolution,
@@ -36,20 +42,9 @@ import {
 } from "../queries";
 import { useToast } from "../toast";
 import { copyToClipboard } from "../utils";
+import { PublicSharedEvidence } from "./public-shared-evidence";
 
-const evidenceTitlePrefix = "Jittle Lamp";
-const evidenceTitleMaxLength = 80;
 const permanentAiTokenLabel = "AI evidence debugger";
-
-function formatEvidenceDocumentTitle(title: string): string {
-  const trimmed = title.trim().replace(/\s+/g, " ");
-  if (!trimmed) return `${evidenceTitlePrefix} | Evidence`;
-  const suffix =
-    trimmed.length > evidenceTitleMaxLength
-      ? `${trimmed.slice(0, evidenceTitleMaxLength - 1).trimEnd()}…`
-      : trimmed;
-  return `${evidenceTitlePrefix} | ${suffix}`;
-}
 
 function RestrictedShareScreen({ orgName }: { orgName: string }): React.JSX.Element {
   const navigate = useNavigate();
@@ -273,13 +268,7 @@ function RemoteEvidenceLoader(props: {
   const handleVideoError = (videoEl: HTMLVideoElement): void => {
     const latest = latestUrlsRef.current;
     if (!latest) return;
-    if (videoEl.src === latest.videoReadUrl.url) return;
-    const currentTime = videoEl.currentTime;
-    const wasPaused = videoEl.paused;
-    videoEl.src = latest.videoReadUrl.url;
-    videoEl.load();
-    videoEl.currentTime = currentTime;
-    if (!wasPaused) void videoEl.play().catch(() => undefined);
+    resumeVideoFromUrl(videoEl, latest.videoReadUrl.url);
   };
 
   const submitComment = async (): Promise<void> => {
@@ -368,10 +357,7 @@ function RemoteEvidenceLoader(props: {
         : commentsQuery.isPending
           ? "Loading discussion..."
           : null;
-  const viewerArchive =
-    loaded.evidence.title === loaded.session.archive.name
-      ? loaded.session.archive
-      : { ...loaded.session.archive, name: loaded.evidence.title };
+  const viewerArchive = nameArchiveAfterEvidence(loaded.session.archive, loaded.evidence.title);
 
   return (
     <>
@@ -561,6 +547,19 @@ function WorkspaceEvidenceActionDialog(props: {
 export function SharedEvidencePage(): React.JSX.Element {
   const { shareToken } = useParams();
   if (!shareToken) return <StatusScreen tone="error" title="Missing share token" />;
+  return <SharedEvidenceGate shareToken={shareToken} />;
+}
+
+function SharedEvidenceGate({ shareToken }: { shareToken: string }): React.JSX.Element {
+  const publicLink = usePublicShareLink(shareToken);
+  if (publicLink.isPending) {
+    return <StatusScreen loading title="Opening evidence" detail="Checking the share link…" />;
+  }
+  // A public link opens with its password, without signing in.
+  if (publicLink.data) {
+    return <PublicSharedEvidence slug={shareToken} />;
+  }
+  // Any other link is internal: members sign in and it resolves inside their organisation.
   return (
     <RequireAuth>
       <SharedEvidenceRedirect shareToken={shareToken} />
