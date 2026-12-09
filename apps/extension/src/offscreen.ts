@@ -15,7 +15,6 @@ import {
 } from "./recording-duration";
 import {
   RecordingByteBudget,
-  assertRecordingHasVideo,
   captureWithTimeout,
   getRecordingCapturePolicy
 } from "./recording-capture-policy";
@@ -304,7 +303,6 @@ function stopAndExport(request: StopAndExportRequest): Promise<OffscreenResponse
 
 async function performStopAndExport(request: StopAndExportRequest): Promise<OffscreenResponse> {
   const recordingBlob = await stopRecorder(request.sessionId);
-  assertRecordingHasVideo(recordingBlob);
   const metadataDurationMs = await readVideoDurationMs(recordingBlob);
   const elapsedDurationMs = completedRecording?.sessionId === request.sessionId
     ? completedRecording.durationMs

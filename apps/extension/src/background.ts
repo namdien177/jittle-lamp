@@ -29,7 +29,7 @@ import {
 } from "@jittle-lamp/shared";
 
 import { createDraftStorageCheckpoint } from "./draft-storage";
-import { getRecordingCapturePolicy } from "./recording-capture-policy";
+import { emptyRecordingMessage, getRecordingCapturePolicy } from "./recording-capture-policy";
 import { RecordingLifecycle } from "./recording-lifecycle";
 
 declare const __JITTLE_LAMP_WEB_ORIGIN__: string | undefined;
@@ -812,6 +812,13 @@ async function stopRecordingSession(detail: string): Promise<void> {
 
     if (!recorderStopResponse.ok) {
       throw new Error(recorderStopResponse.error ?? "Offscreen recorder failed to stop.");
+    }
+
+    // MediaRecorder writes nothing until the first frame, so 0 bytes means the capture sent no frames.
+    // There is nothing to upload, retry or save, so the session ends here with the reason.
+    if (recorderStopResponse.recordingBytes === 0) {
+      await saveDraft(transitionDraftPhase(processingDraft, "ready", emptyRecordingMessage));
+      return;
     }
 
     authDebugLog("stop-cloud-auth", {
