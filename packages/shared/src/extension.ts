@@ -275,6 +275,7 @@ export const offscreenResponseSchema = z.object({
   destination: z.enum(["cloud", "companion", "downloads"]).optional(),
   outputDir: z.string().min(1).optional(),
   cloudUrl: z.string().url().optional(),
+  displaySurface: z.string().min(1).optional(),
   error: z.string().min(1).optional()
 });
 

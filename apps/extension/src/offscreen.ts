@@ -190,7 +190,7 @@ async function handleRequest(
         playCapturedAudio: request.playTabAudio ?? false,
         ...(request.streamId ? { streamId: request.streamId } : {})
       });
-      return { ok: true };
+      return startedRecordingResponse();
 
     case "jl/offscreen-stop-recording": {
       const recordingBlob = await stopRecorder(request.sessionId);
@@ -1053,6 +1053,16 @@ async function performStartRecorder(input: StartRecorderInput): Promise<void> {
     void audioContext?.close().catch(() => undefined);
     throw error;
   }
+}
+
+function startedRecordingResponse(): OffscreenResponse {
+  const displaySurface = activeRecorderState?.stream.getVideoTracks()[0]?.getSettings().displaySurface;
+  // Tab capture reports no surface; only a desktop picker choice has one.
+  if (!displaySurface) {
+    return { ok: true };
+  }
+
+  return { ok: true, displaySurface };
 }
 
 function stopRecorder(sessionId: string): Promise<Blob> {

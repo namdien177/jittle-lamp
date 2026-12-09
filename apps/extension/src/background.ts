@@ -29,7 +29,7 @@ import {
 } from "@jittle-lamp/shared";
 
 import { createDraftStorageCheckpoint } from "./draft-storage";
-import { getRecordingCapturePolicy } from "./recording-capture-policy";
+import { emptyRecordingMessage, getRecordingCapturePolicy } from "./recording-capture-policy";
 import { RecordingLifecycle } from "./recording-lifecycle";
 
 declare const __JITTLE_LAMP_WEB_ORIGIN__: string | undefined;
@@ -620,7 +620,7 @@ async function startRecordingSession(
       transitionDraftPhase(
         draft,
         "recording",
-        startRecordingDetail(captureTarget, debuggerAttached, canUseWebRequestFallback)
+        startRecordingDetail(captureTarget, debuggerAttached, canUseWebRequestFallback, offscreenResponse.displaySurface)
       )
     );
     scheduleMaxRecordingDurationAlarm(captureTarget);
@@ -812,6 +812,13 @@ async function stopRecordingSession(detail: string): Promise<void> {
 
     if (!recorderStopResponse.ok) {
       throw new Error(recorderStopResponse.error ?? "Offscreen recorder failed to stop.");
+    }
+
+    // MediaRecorder writes nothing until the first frame, so 0 bytes means the capture sent no frames.
+    // There is nothing to upload, retry or save, so the session ends here with the reason.
+    if (recorderStopResponse.recordingBytes === 0) {
+      await saveDraft(transitionDraftPhase(processingDraft, "ready", emptyRecordingMessage));
+      return;
     }
 
     authDebugLog("stop-cloud-auth", {
@@ -4600,19 +4607,29 @@ function debuggerUnavailableDetail(canUseWebRequestFallback = true): string {
 function startRecordingDetail(
   captureTarget: CaptureTarget,
   debuggerAttached: boolean,
-  canUseWebRequestFallback: boolean
+  canUseWebRequestFallback: boolean,
+  displaySurface: string | undefined
 ): string {
   if (captureTarget === "desktop") {
     if (debuggerAttached) {
-      return "Started desktop recording in the offscreen document. Active-tab actions and network capture are also recording from the tab where the session started.";
+      return `Started desktop recording in the offscreen document. Active-tab actions and network capture are also recording from the tab where the session started.${sharedSurfaceDetail(displaySurface)}`;
     }
 
-    return `${debuggerUnavailableDetail(canUseWebRequestFallback)} Desktop video capture is recording the selected screen or window.`;
+    return `${debuggerUnavailableDetail(canUseWebRequestFallback)} Desktop video capture is recording the selected screen or window.${sharedSurfaceDetail(displaySurface)}`;
   }
 
   return debuggerAttached
     ? "Started active-tab recording in the offscreen document."
     : debuggerUnavailableDetail(canUseWebRequestFallback);
+}
+
+function sharedSurfaceDetail(displaySurface: string | undefined): string {
+  // The browser may not report a surface; the detail then stays as it was.
+  if (!displaySurface) {
+    return "";
+  }
+
+  return ` Shared surface: ${displaySurface}.`;
 }
 
 function pageActionCapturePausedDetail(error: unknown): string {

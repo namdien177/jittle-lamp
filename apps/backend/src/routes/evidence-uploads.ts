@@ -2576,6 +2576,17 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							return tooLargeResponse;
 						}
 
+						// A recording with no bytes has nothing to play; storing it hides a failed capture.
+						if (artifact.kind === "recording" && payload.byteLength === 0) {
+							set.status = 422;
+							return createApiError(
+								requestId,
+								"RECORDING_EMPTY",
+								"The recording has no video, so it was not uploaded",
+								422,
+							);
+						}
+
 						// The quota was reserved with the declared size; charge anything sent beyond it.
 						if (payload.byteLength > artifact.bytes) {
 							const quotaExceeded = await assertDailyUploadQuota(db, {
