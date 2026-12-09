@@ -16,10 +16,14 @@ import {
 } from "../services/ai-user-access";
 import {
 	type ClerkUserProfile,
+	readVerifiedEmail,
 	resolveClerkUserProfile,
 } from "../services/clerk-user-profile";
 import { verifyDesktopAuthSessionToken } from "../services/desktop-auth";
-import { hasPendingEmailInvitation } from "../services/organization-management";
+import {
+	hasPendingEmailInvitation,
+	registerEmailInvitedClerkUser,
+} from "../services/organization-management";
 import {
 	type BackendDb,
 	ensureUserAndPersonalOrganization,
@@ -451,15 +455,21 @@ export const resolveRequestAuthContext = async (
 			db,
 			authContext.userId,
 		);
-		// Registration is invite-only. A new account registers here only with a pending email
-		// invitation; join links register it through POST /orgs/invitations/accept.
+		const rawPayload = {
+			userId: authContext.userId,
+			orgId: authContext.orgId,
+			roles: authContext.roles,
+			scopes: authContext.scopes,
+		};
+		// Registration is invite-only. A new account registers here only when its verified
+		// email has a pending invitation, and joins the inviting organisations straight away;
+		// join links register it through POST /orgs/invitations/accept.
 		if (!localUserId) {
 			const profile = await loadClerkProfile();
-			const invited = await hasPendingEmailInvitation(
-				db,
-				profile?.email ?? null,
-			);
-			if (!invited) {
+			const verifiedEmail = readVerifiedEmail(profile);
+			const invited = await hasPendingEmailInvitation(db, verifiedEmail);
+			// Nobody invited this verified email address.
+			if (!invited || !profile || !verifiedEmail) {
 				return fail(
 					403,
 					createApiError(
@@ -470,6 +480,12 @@ export const resolveRequestAuthContext = async (
 					),
 				);
 			}
+			await registerEmailInvitedClerkUser(db, {
+				clerkUserId: authContext.userId,
+				verifiedEmail,
+				userProfile: profile,
+				rawPayload,
+			});
 		}
 
 		const provisioned = await ensureUserAndPersonalOrganization(db, {
@@ -479,12 +495,7 @@ export const resolveRequestAuthContext = async (
 			// profile lookup, so existing users avoid a per-request Clerk
 			// API round-trip.
 			userProfile: loadClerkProfile,
-			rawPayload: {
-				userId: authContext.userId,
-				orgId: authContext.orgId,
-				roles: authContext.roles,
-				scopes: authContext.scopes,
-			},
+			rawPayload,
 		});
 		const activeOrganization = await resolveActiveOrganizationForClerkUser(
 			db,

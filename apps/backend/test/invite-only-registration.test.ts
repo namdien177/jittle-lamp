@@ -4,11 +4,17 @@ import { SignJWT } from "jose";
 
 import { createApp } from "../src/app";
 import { createDb } from "../src/db";
-import { organizationMembers, users } from "../src/db/schema";
+import {
+	organizationInvitations,
+	organizationMembers,
+	users,
+} from "../src/db/schema";
+import { readVerifiedEmail } from "../src/services/clerk-user-profile";
 import {
 	createOrganizationInvitation,
 	createOrganizationInvitationCode,
 	hasPendingEmailInvitation,
+	registerEmailInvitedClerkUser,
 	revokeOrganizationInvitation,
 } from "../src/services/organization-management";
 import { ensureUserAndPersonalOrganization } from "../src/services/user-provisioning";
@@ -179,6 +185,87 @@ describe("invite-only registration", () => {
 		});
 		expect(await hasPendingEmailInvitation(db, "new.person@example.com")).toBe(
 			false,
+		);
+	});
+
+	it("joins every inviting organisation when an invited email registers", async () => {
+		const { db, owner, request, findLocalUser } = await setup();
+		const otherOwner = await ensureUserAndPersonalOrganization(db, {
+			clerkUserId: "user_other_owner",
+			source: "clerk-callback",
+			rawPayload: { userId: "user_other_owner" },
+		});
+		const older = await createOrganizationInvitation(db, {
+			organizationId: otherOwner.organizationId,
+			email: "invitee@example.com",
+			role: "developer",
+			invitedBy: otherOwner.userId,
+		});
+		await Bun.sleep(5);
+		const newer = await createOrganizationInvitation(db, {
+			organizationId: owner.organizationId,
+			email: "Invitee@Example.com",
+			role: "qa_engineer",
+			invitedBy: owner.userId,
+		});
+
+		await registerEmailInvitedClerkUser(db, {
+			clerkUserId: "user_invitee",
+			verifiedEmail: "invitee@example.com",
+			userProfile: {
+				id: "user_invitee",
+				firstName: "Ivy",
+				lastName: null,
+				username: null,
+				email: "invitee@example.com",
+				emailVerified: true,
+				imageUrl: null,
+			},
+			rawPayload: { userId: "user_invitee" },
+		});
+
+		const localUser = await findLocalUser("user_invitee");
+		expect(localUser).toBeDefined();
+		const memberships = await db.query.organizationMembers.findMany({
+			where: eq(organizationMembers.userId, localUser?.id ?? ""),
+			columns: { organizationId: true, role: true },
+		});
+		expect(memberships).toContainEqual({
+			organizationId: owner.organizationId,
+			role: "qa_engineer",
+		});
+		expect(memberships).toContainEqual({
+			organizationId: otherOwner.organizationId,
+			role: "developer",
+		});
+		const invitations = await db.query.organizationInvitations.findMany({
+			where: eq(organizationInvitations.acceptedBy, localUser?.id ?? ""),
+			columns: { id: true, status: true },
+		});
+		expect(invitations.map((invitation) => invitation.id).sort()).toEqual(
+			[older.id, newer.id].sort(),
+		);
+		expect(invitations.every((row) => row.status === "accepted")).toBe(true);
+
+		const me = await request("user_invitee", "/protected/me");
+		expect(me.status).toBe(200);
+		expect((await me.json()).activeOrgId).toBe(owner.organizationId);
+	});
+
+	it("does not let an unverified email claim an invitation", () => {
+		const profile = {
+			id: "user_unverified",
+			firstName: null,
+			lastName: null,
+			username: null,
+			email: "invitee@example.com",
+			imageUrl: null,
+		};
+
+		expect(readVerifiedEmail({ ...profile, emailVerified: false })).toBeNull();
+		expect(readVerifiedEmail(null)).toBeNull();
+		expect(readVerifiedEmail({ ...profile, emailVerified: true })).toBe(
+			"invitee@example.com",
 		);
 	});
 });

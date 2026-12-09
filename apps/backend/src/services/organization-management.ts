@@ -1291,6 +1291,81 @@ export const registerInvitedClerkUser = async (
 	return provisioned.userId;
 };
 
+const joinOrganizationByEmailInvitation = async (
+	tx: Pick<BackendDb, "insert" | "update">,
+	args: {
+		invitation: { id: string; organizationId: string; role: string };
+		localUserId: string;
+		now: number;
+	},
+): Promise<void> => {
+	await tx
+		.insert(organizationMembers)
+		.values({
+			organizationId: args.invitation.organizationId,
+			userId: args.localUserId,
+			role: normalizeOrganizationRoleKey(args.invitation.role),
+		})
+		.onConflictDoNothing();
+	await tx
+		.update(organizationInvitations)
+		.set({
+			status: "accepted",
+			acceptedBy: args.localUserId,
+			acceptedAt: args.now,
+			updatedAt: args.now,
+		})
+		.where(eq(organizationInvitations.id, args.invitation.id));
+};
+
+/**
+ * Registers a signed-in Clerk user whose verified email has pending invitations: creates
+ * their account and personal organisation, joins every inviting organisation, and makes the
+ * newest invitation's organisation the active one. No separate accept step is needed.
+ */
+export const registerEmailInvitedClerkUser = async (
+	db: BackendDb,
+	args: {
+		clerkUserId: string;
+		verifiedEmail: string;
+		userProfile: ClerkUserProfile;
+		rawPayload: Record<string, unknown>;
+	},
+): Promise<void> => {
+	const provisioned = await ensureUserAndPersonalOrganization(db, {
+		clerkUserId: args.clerkUserId,
+		source: "invitation-accept",
+		rawPayload: args.rawPayload,
+		userProfile: args.userProfile,
+	});
+	const now = Date.now();
+	await db.transaction(async (tx) => {
+		const invitations = await tx.query.organizationInvitations.findMany({
+			where: and(
+				sql`lower(${organizationInvitations.email}) = ${args.verifiedEmail.trim().toLowerCase()}`,
+				eq(organizationInvitations.status, "pending"),
+				gt(organizationInvitations.expiresAt, now),
+			),
+			columns: { id: true, organizationId: true, role: true },
+			orderBy: desc(organizationInvitations.createdAt),
+		});
+		const newest = invitations[0];
+		// Another request accepted them first.
+		if (!newest) return;
+		for (const invitation of invitations) {
+			await joinOrganizationByEmailInvitation(tx, {
+				invitation,
+				localUserId: provisioned.userId,
+				now,
+			});
+		}
+		await tx
+			.update(users)
+			.set({ activeOrgId: newest.organizationId, updatedAt: now })
+			.where(eq(users.id, provisioned.userId));
+	});
+};
+
 export const acceptInvitationByToken = async (
 	db: BackendDb,
 	args: {
@@ -1313,24 +1388,11 @@ export const acceptInvitationByToken = async (
 			const { invitation } = acceptable;
 			const role = normalizeOrganizationRoleKey(invitation.role);
 
-			await tx
-				.insert(organizationMembers)
-				.values({
-					organizationId: invitation.organizationId,
-					userId: args.localUserId,
-					role,
-				})
-				.onConflictDoNothing();
-
-			await tx
-				.update(organizationInvitations)
-				.set({
-					status: "accepted",
-					acceptedBy: args.localUserId,
-					acceptedAt: now,
-					updatedAt: now,
-				})
-				.where(eq(organizationInvitations.id, invitation.id));
+			await joinOrganizationByEmailInvitation(tx, {
+				invitation,
+				localUserId: args.localUserId,
+				now,
+			});
 
 			await tx
 				.update(users)

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { useNavigate, useSearchParams } from "react-router";
@@ -66,6 +66,16 @@ function JoinForm(): React.JSX.Element {
       }
     );
   };
+
+  // A shared join link carries its code: join straight after sign-in, and stop to ask only
+  // when the code has a password.
+  const linkCode = searchParams.get("code");
+  const autoJoinStarted = useRef(false);
+  useEffect(() => {
+    if (!linkCode || autoJoinStarted.current) return;
+    autoJoinStarted.current = true;
+    void form.handleSubmit(submit)();
+  }, [linkCode]);
 
   return (
     <main className="relative grid min-h-screen place-items-center overflow-hidden bg-background p-6">
