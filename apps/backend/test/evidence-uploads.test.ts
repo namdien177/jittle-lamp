@@ -1010,6 +1010,103 @@ describe("evidence upload routes", () => {
 		);
 	});
 
+	it("refuses a desktop session recording with no video bytes", async () => {
+		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
+		await applyMigrations(databaseUrl);
+
+		const db = createDb(databaseUrl);
+		if (!db) {
+			throw new Error("Database was not created");
+		}
+
+		await ensureUserAndPersonalOrganization(db, {
+			clerkUserId: "user_clerk_desktop_empty_recording",
+			source: "clerk-callback",
+			rawPayload: { userId: "user_clerk_desktop_empty_recording" },
+		});
+
+		const { privateKey, jwtKey } = await getAuthFixture();
+		const token = await new SignJWT({ scope: "read write" })
+			.setProtectedHeader({ alg: "RS256" })
+			.setSubject("user_clerk_desktop_empty_recording")
+			.setAudience("test-audience")
+			.setIssuedAt()
+			.setExpirationTime("5m")
+			.sign(privateKey);
+
+		const { app } = createApp({
+			NODE_ENV: "development",
+			DATABASE_URL: databaseUrl,
+			APP_VERSION: "9.9.9",
+			APP_SECRET: TEST_APP_SECRET,
+			CLERK_JWT_KEY: jwtKey,
+			CLERK_AUDIENCE: "test-audience",
+		});
+
+		const archiveBody = JSON.stringify(createDesktopRecorderArchive());
+		const startResponse = await app.handle(
+			new Request("http://localhost/evidences/desktop-sessions/sync/start", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					sessionId: "jl_desktop_empty_001",
+					title: "Empty desktop capture",
+					artifacts: [
+						{
+							key: "recording",
+							kind: "recording",
+							mimeType: "video/webm",
+							bytes: 0,
+							checksum: `sha256:${await sha256Hex("")}`,
+						},
+						{
+							key: "archive",
+							kind: "network-log",
+							mimeType: "application/json",
+							bytes: archiveBody.length,
+							checksum: `sha256:${await sha256Hex(archiveBody)}`,
+						},
+					],
+				}),
+			}),
+		);
+		expect(startResponse.status).toBe(200);
+		const startPayload = (await startResponse.json()) as {
+			evidenceId: string;
+			uploadSessions: Array<{ key: string; uploadUrl: string }>;
+		};
+		const recordingSession = startPayload.uploadSessions.find(
+			(session) => session.key === "recording",
+		);
+		if (!recordingSession) throw new Error("Missing recording upload");
+
+		const blobResponse = await app.handle(
+			new Request(recordingSession.uploadUrl, {
+				method: "PUT",
+				headers: {
+					"content-type": "video/webm",
+					authorization: `Bearer ${token}`,
+				},
+				body: "",
+			}),
+		);
+
+		expect(blobResponse.status).toBe(422);
+		await expectApiError(blobResponse, {
+			code: "RECORDING_EMPTY",
+			message: "The recording has no video, so it was not uploaded",
+			status: 422,
+		});
+		const recording = await db.query.evidenceArtifacts.findFirst({
+			where: eq(evidenceArtifacts.evidenceId, startPayload.evidenceId),
+			columns: { kind: true, uploadStatus: true },
+		});
+		expect(recording).toEqual({ kind: "recording", uploadStatus: "uploading" });
+	});
+
 	it("uses forwarded proxy origin when returning blob upload URLs", async () => {
 		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
 		await applyMigrations(databaseUrl);

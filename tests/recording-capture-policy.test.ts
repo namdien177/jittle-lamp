@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   RecordingByteBudget,
+  assertRecordingHasVideo,
   captureWithTimeout,
   getRecordingCapturePolicy
 } from "../apps/extension/src/recording-capture-policy";
@@ -71,5 +72,15 @@ describe("recording capture policy", () => {
     await Promise.resolve();
 
     expect(stopped).toBeTrue();
+  });
+
+  test("refuses a recording with no video bytes", () => {
+    expect(() => assertRecordingHasVideo(new Blob([], { type: "video/webm" }))).toThrow(
+      "No video was captured, so the recording was not uploaded."
+    );
+  });
+
+  test("accepts a recording with at least one video byte", () => {
+    expect(() => assertRecordingHasVideo(new Blob([new Uint8Array(1)], { type: "video/webm" }))).not.toThrow();
   });
 });

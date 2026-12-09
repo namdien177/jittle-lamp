@@ -163,6 +163,24 @@ describe("background recovery", () => {
     expect(lastLifecycleDetail(activeDraft)).toContain("Active-tab actions and network capture");
   });
 
+  test("records the shared desktop surface in the start detail", async () => {
+    chromeHarness.setTab({
+      id: 7,
+      status: "complete",
+      title: "Example",
+      url: "https://example.com/start"
+    });
+    chromeHarness.setOffscreenStartResponse({ ok: true, displaySurface: "window" });
+
+    await chromeHarness.dispatchRuntimeMessage({
+      type: "jl/popup-start-recording",
+      captureTarget: "desktop"
+    });
+    const activeDraft = await backgroundTest.readDraft();
+
+    expect(lastLifecycleDetail(activeDraft)).toContain("Shared surface: window.");
+  });
+
   test("aborts active recordings without exporting artifacts", async () => {
     const draft = createRecordingDraft();
     await backgroundTest.saveDraft(draft);

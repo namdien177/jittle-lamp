@@ -620,7 +620,7 @@ async function startRecordingSession(
       transitionDraftPhase(
         draft,
         "recording",
-        startRecordingDetail(captureTarget, debuggerAttached, canUseWebRequestFallback)
+        startRecordingDetail(captureTarget, debuggerAttached, canUseWebRequestFallback, offscreenResponse.displaySurface)
       )
     );
     scheduleMaxRecordingDurationAlarm(captureTarget);
@@ -4600,19 +4600,29 @@ function debuggerUnavailableDetail(canUseWebRequestFallback = true): string {
 function startRecordingDetail(
   captureTarget: CaptureTarget,
   debuggerAttached: boolean,
-  canUseWebRequestFallback: boolean
+  canUseWebRequestFallback: boolean,
+  displaySurface: string | undefined
 ): string {
   if (captureTarget === "desktop") {
     if (debuggerAttached) {
-      return "Started desktop recording in the offscreen document. Active-tab actions and network capture are also recording from the tab where the session started.";
+      return `Started desktop recording in the offscreen document. Active-tab actions and network capture are also recording from the tab where the session started.${sharedSurfaceDetail(displaySurface)}`;
     }
 
-    return `${debuggerUnavailableDetail(canUseWebRequestFallback)} Desktop video capture is recording the selected screen or window.`;
+    return `${debuggerUnavailableDetail(canUseWebRequestFallback)} Desktop video capture is recording the selected screen or window.${sharedSurfaceDetail(displaySurface)}`;
   }
 
   return debuggerAttached
     ? "Started active-tab recording in the offscreen document."
     : debuggerUnavailableDetail(canUseWebRequestFallback);
+}
+
+function sharedSurfaceDetail(displaySurface: string | undefined): string {
+  // The browser may not report a surface; the detail then stays as it was.
+  if (!displaySurface) {
+    return "";
+  }
+
+  return ` Shared surface: ${displaySurface}.`;
 }
 
 function pageActionCapturePausedDetail(error: unknown): string {

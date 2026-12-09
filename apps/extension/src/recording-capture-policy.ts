@@ -42,6 +42,20 @@ export class RecordingByteBudget {
   }
 }
 
+const emptyRecordingMessage = [
+  "No video was captured, so the recording was not uploaded.",
+  "If you recorded your desktop on macOS, turn on your browser in System Settings > Privacy & Security > Screen & System Audio Recording, then restart the browser."
+].join(" ");
+
+export function assertRecordingHasVideo(recording: Pick<Blob, "size">): void {
+  // MediaRecorder writes nothing until the first frame arrives, so zero bytes means the capture never sent a frame.
+  if (recording.size > 0) {
+    return;
+  }
+
+  throw new Error(emptyRecordingMessage);
+}
+
 type StoppableCaptureStream = {
   getTracks(): ArrayLike<{ stop(): void }>;
 };
