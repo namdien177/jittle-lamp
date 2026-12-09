@@ -592,6 +592,11 @@ const unlockPublicShareLinkBodySchema = t.Object({
 // Each address gets this many unlock attempts per link in a window; a viewer renews its
 // playback links with the same call roughly every ten minutes.
 export const PUBLIC_SHARE_UNLOCK_LIMIT = 10;
+// Wrong passwords one link takes in a window from every address together. The address comes
+// from forwarding headers a caller can forge, so this cap holds whatever address they claim.
+// Each attempt takes a place before its password is checked, so parallel guesses count too;
+// a right password gives its place back.
+export const PUBLIC_SHARE_UNLOCK_LINK_FAILURE_LIMIT = 30;
 const PUBLIC_SHARE_UNLOCK_WINDOW_MS = 15 * 60 * 1000;
 
 const createShareLinkNotFoundError = (requestId: string) =>
@@ -647,6 +652,10 @@ export const createPublicShareLinkRoutes = (
 			limit: PUBLIC_SHARE_UNLOCK_LIMIT,
 			windowMs: PUBLIC_SHARE_UNLOCK_WINDOW_MS,
 		});
+	const linkGuesses = createWindowLimiter({
+		limit: PUBLIC_SHARE_UNLOCK_LINK_FAILURE_LIMIT,
+		windowMs: PUBLIC_SHARE_UNLOCK_WINDOW_MS,
+	});
 	return new Elysia({ name: "public-share-link-routes" })
 		.use(core)
 		.get(
@@ -728,6 +737,17 @@ export const createPublicShareLinkRoutes = (
 						429,
 					);
 				}
+				const attemptedAt = Date.now();
+				// Too many wrong passwords for this link, from any address.
+				if (!linkGuesses.take(params.slug, attemptedAt)) {
+					set.status = 429;
+					return createApiError(
+						requestId,
+						"SHARE_LINK_UNLOCK_RATE_LIMITED",
+						"Too many attempts. Wait a few minutes and try again.",
+						429,
+					);
+				}
 				const shareLink = await findActivePublicShareLink(db, params.slug);
 				if (!shareLink?.passwordHash) {
 					set.status = 404;
@@ -746,6 +766,7 @@ export const createPublicShareLinkRoutes = (
 						403,
 					);
 				}
+				linkGuesses.release(params.slug, attemptedAt);
 				const evidence = await findPlayableEvidence(db, {
 					evidenceId: shareLink.evidenceId,
 					organizationId: shareLink.orgId,

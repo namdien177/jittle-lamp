@@ -25,6 +25,7 @@ import {
 	type ClerkUserProfile,
 	fallbackClerkUserProfile,
 	formatClerkDisplayName,
+	readVerifiedEmail,
 	resolveClerkUserProfile,
 } from "./clerk-user-profile";
 import {
@@ -1278,7 +1279,7 @@ export const registerInvitedClerkUser = async (
 ): Promise<string> => {
 	await findAcceptableInvitation(db, {
 		token: args.token,
-		userEmail: args.userProfile.email,
+		userEmail: readVerifiedEmail(args.userProfile),
 		now: Date.now(),
 		password: args.password,
 	});

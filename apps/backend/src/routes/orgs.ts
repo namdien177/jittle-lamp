@@ -12,6 +12,7 @@ import {
 import { selectActiveOrganizationForClerkUser } from "../services/active-organization";
 import {
 	fallbackClerkUserProfile,
+	readVerifiedEmail,
 	resolveClerkUserProfile,
 } from "../services/clerk-user-profile";
 import {
@@ -1537,7 +1538,7 @@ export const createOrganizationRoutes = (auth: ClerkAuthPlugin) =>
 							const result = await acceptInvitationByToken(db, {
 								token: body.token,
 								localUserId: localUserId,
-								userEmail: profile.email,
+								userEmail: readVerifiedEmail(profile),
 								...(body.password ? { password: body.password } : {}),
 							});
 							await recordOrganizationActivity(db, {

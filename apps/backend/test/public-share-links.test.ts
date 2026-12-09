@@ -4,8 +4,17 @@ import { SignJWT } from "jose";
 
 import { createApp } from "../src/app";
 import { createDb } from "../src/db";
-import { evidenceArtifacts, evidences, shareLinks } from "../src/db/schema";
-import { PUBLIC_SHARE_UNLOCK_LIMIT } from "../src/routes/share-links";
+import {
+	evidenceArtifacts,
+	evidences,
+	evidenceTagAssignments,
+	organizationEvidenceTags,
+	shareLinks,
+} from "../src/db/schema";
+import {
+	PUBLIC_SHARE_UNLOCK_LIMIT,
+	PUBLIC_SHARE_UNLOCK_LINK_FAILURE_LIMIT,
+} from "../src/routes/share-links";
 import { ensureUserAndPersonalOrganization } from "../src/services/user-provisioning";
 import { applyMigrations, getAuthFixture, TEST_APP_SECRET } from "./test-utils";
 
@@ -51,6 +60,18 @@ const setup = async () => {
 			s3Key: "private/archive",
 		},
 	]);
+	const [tag] = await db
+		.insert(organizationEvidenceTags)
+		.values({
+			orgId: owner.organizationId,
+			name: "Internal only",
+			color: "red",
+		})
+		.returning({ id: organizationEvidenceTags.id });
+	if (!tag) throw new Error("Tag was not created");
+	await db
+		.insert(evidenceTagAssignments)
+		.values({ evidenceId: evidence.id, tagId: tag.id });
 	const { privateKey, jwtKey } = await getAuthFixture();
 	const ownerToken = await new SignJWT({ scope: "read write" })
 		.setProtectedHeader({ alg: "RS256" })
@@ -256,4 +277,31 @@ describe("public share links", () => {
 		);
 		expect(otherAddress.status).toBe(200);
 	});
+
+	it("caps wrong passwords per link whatever address the caller claims, even in parallel", async () => {
+		const { createShareLink, unlock } = await setup();
+		const created = await createShareLink({
+			scope: "public",
+			password: "open sesame",
+		});
+		const { shareLink } = (await created.json()) as {
+			shareLink: { slug: string };
+		};
+
+		const opened = await unlock(shareLink.slug, "open sesame", "10.0.2.1");
+		expect(opened.status).toBe(200);
+		const guesses = await Promise.all(
+			Array.from(
+				{ length: PUBLIC_SHARE_UNLOCK_LINK_FAILURE_LIMIT + 5 },
+				(_, attempt) => unlock(shareLink.slug, "guess", `10.0.0.${attempt}`),
+			),
+		);
+		const statuses = guesses.map((guess) => guess.status);
+		expect(statuses.filter((status) => status === 403)).toHaveLength(
+			PUBLIC_SHARE_UNLOCK_LINK_FAILURE_LIMIT,
+		);
+		expect(statuses.filter((status) => status === 429)).toHaveLength(5);
+		const limited = await unlock(shareLink.slug, "open sesame", "10.0.1.1");
+		expect(limited.status).toBe(429);
+	}, 30_000);
 });
