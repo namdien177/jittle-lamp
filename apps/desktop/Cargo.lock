@@ -3948,7 +3948,7 @@ dependencies = [
 
 [[package]]
 name = "jl-api"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3969,7 +3969,7 @@ dependencies = [
 
 [[package]]
 name = "jl-app"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3989,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "jl-capture"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -4013,7 +4013,7 @@ dependencies = [
 
 [[package]]
 name = "jl-core"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4034,7 +4034,7 @@ dependencies = [
 
 [[package]]
 name = "jl-intelligence"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "jl-core",
@@ -4045,7 +4045,7 @@ dependencies = [
 
 [[package]]
 name = "jl-macos"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -4061,7 +4061,7 @@ dependencies = [
 
 [[package]]
 name = "jl-media"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "anyhow",
  "block2 0.6.2",

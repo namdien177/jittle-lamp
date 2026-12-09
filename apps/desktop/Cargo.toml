@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/jl-core", "crates/jl-api", "crates/jl-capture", "crates/jl-media", "crates/jl-app", "crates/jl-macos", "crates/jl-intelligence"]
 
 [workspace.package]
-version = "1.8.5"
+version = "1.8.6"
 edition = "2024"
 license = "UNLICENSED"
 publish = false

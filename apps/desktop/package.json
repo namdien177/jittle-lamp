@@ -1,6 +1,6 @@
 {
   "name": "@jittle-lamp/desktop",
-  "version": "1.8.5",
+  "version": "1.8.6",
   "description": "Jittle Lamp for macOS: native recorder, library and reviewer (Rust + GPUI).",
   "private": true,
   "scripts": {
