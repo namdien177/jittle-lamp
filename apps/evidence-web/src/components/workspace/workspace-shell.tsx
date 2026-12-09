@@ -48,6 +48,7 @@ import { Spinner } from "../ui/spinner";
 import { TooltipProvider } from "../ui/tooltip";
 import { useUploadEvidence } from "../upload-evidence-button";
 import { EvidenceSearch, searchShortcutLabel } from "./evidence-search";
+import { InviteRequiredScreen, isInviteRequiredError } from "./invite-required";
 import { OrgSwitcher } from "./org-switcher";
 
 const CHROME_EXTENSION_URL = "https://chromewebstore.google.com/detail/ddllejobfkkbmijlflllnnfihfbmhmfh";
@@ -301,6 +302,10 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }): Rea
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
 
   const isEvidenceDetail = /^\/evidence\/[^/]+/.test(location.pathname);
+  // Signed in to Clerk but not registered: registration is invite-only.
+  if (isInviteRequiredError(accountProfile.error)) {
+    return <InviteRequiredScreen />;
+  }
   const isFillPage = /^\/(test-cases|test-runs)(\/|$)/.test(location.pathname) && !/^\/test-cases\/(settings|import|review)(\/|$)/.test(location.pathname);
 
   return (

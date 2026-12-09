@@ -12,6 +12,7 @@ import {
 import { selectActiveOrganizationForClerkUser } from "../services/active-organization";
 import {
 	fallbackClerkUserProfile,
+	readVerifiedEmail,
 	resolveClerkUserProfile,
 } from "../services/clerk-user-profile";
 import {
@@ -37,6 +38,7 @@ import {
 	listOrganizationRoles,
 	listOrganizationsForUser,
 	lookupInvitationCode,
+	registerInvitedClerkUser,
 	removeOrganizationMember,
 	renameOrganization,
 	reviewOrganizationJoinRequest,
@@ -1433,6 +1435,18 @@ export const createOrganizationRoutes = (auth: ClerkAuthPlugin) =>
 						});
 						return { invitation: revoked };
 					},
+				),
+		)
+		// Someone signed in to Clerk but not registered yet reaches these, so an invitation can
+		// register them; every other route needs a registered account.
+		.guard({ signedIn: true }, (app) =>
+			app
+				.beforeHandle(
+					({ authContext, requestId, set }) =>
+						// Organization management is not a device-token capability; only
+						// human (Clerk) sessions and the desktop companion hold org scopes.
+						requireSessionScope(authContext, "org:read", requestId, set) ??
+						undefined,
 				)
 				.post(
 					"/orgs/invitations/lookup",
@@ -1505,21 +1519,26 @@ export const createOrganizationRoutes = (auth: ClerkAuthPlugin) =>
 							set.status = 503;
 							return createDbUnavailableError(requestId);
 						}
-						const localUserId = requireLocalUser(
-							authContext.localUserId,
-							requestId,
-							set,
-						);
-						if (typeof localUserId !== "string") return localUserId;
 						try {
 							const profile = await resolveClerkUserProfile(
 								runtime,
 								authContext.userId,
 							).catch(() => fallbackClerkUserProfile(authContext.userId));
+							let localUserId = authContext.localUserId;
+							// Registration is invite-only: a new account registers here, and only with
+							// an invitation it can accept.
+							if (!localUserId) {
+								localUserId = await registerInvitedClerkUser(db, {
+									clerkUserId: authContext.userId,
+									token: body.token,
+									userProfile: profile,
+									password: body.password,
+								});
+							}
 							const result = await acceptInvitationByToken(db, {
 								token: body.token,
 								localUserId: localUserId,
-								userEmail: profile.email,
+								userEmail: readVerifiedEmail(profile),
 								...(body.password ? { password: body.password } : {}),
 							});
 							await recordOrganizationActivity(db, {

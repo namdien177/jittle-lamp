@@ -190,7 +190,7 @@ pub struct ShareLinkSummary {
     pub slug: String,
     pub evidence_id: String,
     pub org_id: String,
-    /// Always `internal` today.
+    /// `internal` (signed-in members) or `public` (anyone with the password).
     pub scope: String,
     pub created_at: i64,
     pub expires_at: i64,

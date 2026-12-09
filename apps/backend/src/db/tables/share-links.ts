@@ -44,6 +44,8 @@ export const shareLinks = sqliteTable(
 			.default("organization"),
 		scopeId: text("scope_id"),
 		teamId: text("team_id"),
+		// Set only for public links: anyone outside the organisation opens them with this password.
+		passwordHash: text("password_hash"),
 		expiresAt: integer("expires_at").notNull(),
 		revokedAt: integer("revoked_at"),
 		createdBy: text("created_by")
@@ -84,6 +86,7 @@ export const createShareLinkInputSchema = z.object({
 	scopeType: shareLinkScopeTypeSchema.default("organization"),
 	scopeId: z.string().uuid().nullable().optional(),
 	teamId: z.string().uuid().nullable().optional(),
+	passwordHash: z.string().min(1).nullable().optional(),
 	expiresAt: z.number().int(),
 	revokedAt: z.number().int().nullable().optional(),
 	createdBy: z.string().uuid(),

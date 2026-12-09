@@ -374,7 +374,11 @@ export function EvidenceLibraryPage(): React.JSX.Element {
 
   const handleShareCopy = async (evidence: ApiEvidenceSummary): Promise<void> => {
     try {
-      const result = await api.createShareLink(getToken, evidence.id);
+      const result = await api.createShareLink(getToken, evidence.id, {
+        expiresInMs: 0,
+        scope: "internal",
+        password: undefined
+      });
       const url = `${window.location.origin}/share/${encodeURIComponent(result.shareLink.slug)}`;
       await copyToClipboard(url);
       toast.success("Share URL copied", evidence.title);

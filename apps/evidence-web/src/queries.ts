@@ -27,12 +27,15 @@ import {
 	type ApiOrgSummary,
 	type ApiShareLinkSummary,
 	type ArtifactReadUrl,
+	ApiError,
 	api,
 	type CreatedShareLink,
 	type EvidenceArtifact,
+	type EvidencePlayback,
 	type FetchToken,
 	type OrganizationPermission,
 	type OrganizationRoleKey,
+	type ShareLinkScope,
 } from "./api";
 import {
 	clearCachedAiAccessTokenSecret,
@@ -184,7 +187,16 @@ export function useAccountProfile() {
 		queryKey: queryKeys.accountProfile(),
 		queryFn: () => api.fetchAccountProfile(getToken),
 		enabled: auth.isLoaded && Boolean(auth.isSignedIn),
+		retry: shouldRetryAccountProfile,
 	});
+}
+
+// Retrying cannot help someone who is not invited; other failures retry like any query.
+function shouldRetryAccountProfile(failureCount: number, error: Error): boolean {
+	if (error instanceof ApiError && error.code === "AUTH_INVITE_REQUIRED") {
+		return false;
+	}
+	return failureCount < 3;
 }
 
 export function useMigrationStatus(orgId: string | null) {
@@ -622,8 +634,17 @@ export function useCreateShareLink() {
 	const getToken = useAuthToken();
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (input: { evidenceId: string; expiresInMs?: number }) =>
-			api.createShareLink(getToken, input.evidenceId, input.expiresInMs),
+		mutationFn: (input: {
+			evidenceId: string;
+			expiresInMs: number;
+			scope: ShareLinkScope;
+			password: string | undefined;
+		}) =>
+			api.createShareLink(getToken, input.evidenceId, {
+				expiresInMs: input.expiresInMs,
+				scope: input.scope,
+				password: input.password,
+			}),
 		onSuccess: (_data: { shareLink: CreatedShareLink }, input) => {
 			queryClient.invalidateQueries({
 				queryKey: queryKeys.shareLinks(input.evidenceId),
@@ -1145,13 +1166,43 @@ async function fetchRemoteEvidence(
 		throw new Error("No evidence locator provided.");
 	}
 
-  const playback = await api.loadEvidencePlayback(getToken, evidenceId, orgId, signal);
-  const { recordingArtifact, videoArtifact } = selectEvidenceVideoArtifact(playback.artifacts);
-  const archiveArtifact = playback.artifacts.find(artifact => artifact.kind === "network-log" && artifact.uploadStatus === "uploaded");
-  if (!videoArtifact || !archiveArtifact) throw new Error("Evidence is missing recording or archive artifacts.");
-  const videoReadUrl = playback.readUrls.find(readUrl => readUrl.artifactId === videoArtifact.id);
-  const archiveReadUrl = playback.readUrls.find(readUrl => readUrl.artifactId === archiveArtifact.id);
-  if (!videoReadUrl || !archiveReadUrl) throw new Error("Playback links are missing. Reload this evidence to try again.");
+	const playback = await api.loadEvidencePlayback(
+		getToken,
+		evidenceId,
+		orgId,
+		signal,
+	);
+	return {
+		kind: "loaded",
+		data: await loadPlaybackSession({ playback, shareSlug, orgId, signal }),
+	};
+}
+
+// Reads the recording and archive behind signed playback links into a viewer session.
+async function loadPlaybackSession(input: {
+	playback: EvidencePlayback;
+	shareSlug: string | null;
+	orgId: string | undefined;
+	signal: AbortSignal | undefined;
+}): Promise<RemoteEvidenceData> {
+	const { playback, signal } = input;
+	const { recordingArtifact, videoArtifact } = selectEvidenceVideoArtifact(
+		playback.artifacts,
+	);
+	const archiveArtifact = playback.artifacts.find(
+		(artifact) =>
+			artifact.kind === "network-log" && artifact.uploadStatus === "uploaded",
+	);
+	if (!videoArtifact || !archiveArtifact)
+		throw new Error("Evidence is missing recording or archive artifacts.");
+	const videoReadUrl = playback.readUrls.find(
+		(readUrl) => readUrl.artifactId === videoArtifact.id,
+	);
+	const archiveReadUrl = playback.readUrls.find(
+		(readUrl) => readUrl.artifactId === archiveArtifact.id,
+	);
+	if (!videoReadUrl || !archiveReadUrl)
+		throw new Error("Playback links are missing. Reload this evidence to try again.");
 	const session = await loadRemoteSessionArtifacts({
 		archiveUrl: archiveReadUrl.url,
 		videoUrl: videoReadUrl.url,
@@ -1163,20 +1214,42 @@ async function fetchRemoteEvidence(
 	});
 
 	return {
-		kind: "loaded",
-		data: {
-			session,
-			evidence: playback.evidence,
-			evidenceId,
-			shareSlug,
-			orgId,
-			recordingArtifact: recordingArtifact ?? videoArtifact,
-			videoArtifact,
-			archiveArtifact,
-			videoReadUrl,
-			archiveReadUrl,
-		},
+		session,
+		evidence: playback.evidence,
+		evidenceId: playback.evidence.id,
+		shareSlug: input.shareSlug,
+		orgId: input.orgId,
+		recordingArtifact: recordingArtifact ?? videoArtifact,
+		videoArtifact,
+		archiveArtifact,
+		videoReadUrl,
+		archiveReadUrl,
 	};
+}
+
+/** Public share link: no sign-in, the password unlocks watch-only playback. */
+export function useUnlockPublicEvidence(slug: string) {
+	return useMutation({
+		mutationFn: async (password: string): Promise<RemoteEvidenceData> => {
+			const playback = await api.unlockPublicShareLink(slug, password);
+			return loadPlaybackSession({
+				playback,
+				shareSlug: slug,
+				orgId: playback.evidence.orgId,
+				signal: undefined,
+			});
+		},
+	});
+}
+
+export function usePublicShareLink(slug: string) {
+	return useQuery({
+		queryKey: ["public-share-link", slug],
+		queryFn: () => api.lookupPublicShareLink(slug),
+		staleTime: Infinity,
+		gcTime: 5 * 60_000,
+		retry: 0,
+	});
 }
 
 export function useRemoteEvidence(locator: {

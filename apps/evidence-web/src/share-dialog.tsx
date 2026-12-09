@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { Check, Copy, Link2 } from "lucide-react";
 
-import type { ApiEvidenceSummary } from "./api";
+import type { ApiEvidenceSummary, ShareLinkScope } from "./api";
 import { SimpleDialog } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Field } from "./components/ui/field";
+import { Input } from "./components/ui/input";
 import { SimpleSelect } from "./components/ui/select";
 import { EmptyState } from "./components/ui/empty";
 import { Skeleton } from "./components/ui/skeleton";
@@ -31,6 +32,63 @@ const EXPIRY_OPTIONS = [
 
 const DEFAULT_EXPIRY = "0";
 
+const SCOPE_OPTIONS: { label: string; value: ShareLinkScope }[] = [
+  { label: "Organisation members", value: "internal" },
+  { label: "Anyone with the password", value: "public" }
+];
+
+const MIN_PASSWORD_LENGTH = 8;
+
+function isShareLinkScope(value: string): value is ShareLinkScope {
+  return value === "internal" || value === "public";
+}
+
+// Only a public link carries a password.
+function readLinkPassword(scope: ShareLinkScope, password: string): string | undefined {
+  if (scope === "internal") return undefined;
+  return password;
+}
+
+function PublicLinkNote({ scope }: { scope: ShareLinkScope }): React.JSX.Element | null {
+  if (scope === "internal") return null;
+  return (
+    <p className="text-base text-muted-foreground">
+      Anyone with this link and the password can watch it. The password is not shown again.
+    </p>
+  );
+}
+
+function SharePasswordField(props: {
+  scope: ShareLinkScope;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}): React.JSX.Element | null {
+  // Internal links open for signed-in members and take no password.
+  if (props.scope === "internal") return null;
+  return (
+    <Field
+      label="Password"
+      hint={`At least ${MIN_PASSWORD_LENGTH} characters. Share it separately from the link.`}
+      className="min-w-56 flex-1"
+    >
+      <Input
+        type="password"
+        autoComplete="new-password"
+        value={props.value}
+        maxLength={128}
+        disabled={props.disabled}
+        onChange={(event) => props.onChange(event.currentTarget.value)}
+      />
+    </Field>
+  );
+}
+
+function ScopeBadge({ scope }: { scope: ShareLinkScope }): React.JSX.Element {
+  if (scope === "public") return <Badge variant="warning">Password</Badge>;
+  return <Badge>Members</Badge>;
+}
+
 function buildShareUrl(slug: string): string {
   return `${window.location.origin}/share/${encodeURIComponent(slug)}`;
 }
@@ -45,20 +103,38 @@ export function ShareDialog(props: {
   const createShareLink = useCreateShareLink();
   const revokeShareLink = useRevokeShareLink();
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
-  const [createdLink, setCreatedLink] = useState<{ slug: string; expiresAt: number } | null>(null);
+  const [scope, setScope] = useState<ShareLinkScope>("internal");
+  const [password, setPassword] = useState("");
+  const [createdLink, setCreatedLink] = useState<{ slug: string; expiresAt: number; scope: ShareLinkScope } | null>(null);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
 
   const shareLinks = shareLinksQuery.data?.shareLinks ?? [];
   const loading = shareLinksQuery.isFetching;
   const busy = createShareLink.isPending || revokeShareLink.isPending;
+  const passwordTooShort = scope === "public" && password.length < MIN_PASSWORD_LENGTH;
+
+  const changeScope = (value: string): void => {
+    if (!isShareLinkScope(value)) return;
+    setScope(value);
+    setPassword("");
+  };
 
   const handleCreate = async (): Promise<void> => {
+    // A public link needs a password of the minimum length; the button is disabled until then.
+    if (passwordTooShort) return;
     try {
       const result = await createShareLink.mutateAsync({
         evidenceId: evidence.id,
-        expiresInMs: Number.parseInt(expiry, 10)
+        expiresInMs: Number.parseInt(expiry, 10),
+        scope,
+        password: readLinkPassword(scope, password)
       });
-      setCreatedLink({ slug: result.shareLink.slug, expiresAt: result.shareLink.expiresAt });
+      setCreatedLink({
+        slug: result.shareLink.slug,
+        expiresAt: result.shareLink.expiresAt,
+        scope: result.shareLink.scope
+      });
+      setPassword("");
       toast.success("Share link created");
     } catch (error) {
       toast.error("Unable to create share link", error instanceof Error ? error.message : undefined);
@@ -94,14 +170,22 @@ export function ShareDialog(props: {
       onClose={onClose}
       size="lg"
       title={`Share · ${evidence.title}`}
-      description="Internal share links open in this workspace for members of your organisation. Active links can be copied again later."
+      description="Members links open for signed-in members of your organisation. Password links open for anyone you give the password to, watch-only. Active links can be copied again later."
       footer={
         <Button variant="secondary" size="sm" onClick={onClose}>
           Close
         </Button>
       }
     >
-      <div className="flex items-end gap-2 rounded-lg border border-border bg-muted/50 p-3">
+      <div className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-muted/50 p-3">
+        <Field label="Who can open" className="w-56">
+          <SimpleSelect
+            ariaLabel="Who can open the link"
+            options={SCOPE_OPTIONS}
+            value={scope}
+            onValueChange={changeScope}
+          />
+        </Field>
         <Field label="Expires after" className="w-44">
           <SimpleSelect
             ariaLabel="Link expiry"
@@ -110,7 +194,8 @@ export function ShareDialog(props: {
             onValueChange={setExpiry}
           />
         </Field>
-        <Button onClick={() => void handleCreate()} disabled={busy}>
+        <SharePasswordField scope={scope} value={password} disabled={busy} onChange={setPassword} />
+        <Button onClick={() => void handleCreate()} disabled={busy || passwordTooShort}>
           <Link2 aria-hidden />
           {createShareLink.isPending ? "Generating…" : "Generate link"}
         </Button>
@@ -121,6 +206,7 @@ export function ShareDialog(props: {
           <p className="text-base font-medium text-brand-300">
             Share URL ready
           </p>
+          <PublicLinkNote scope={createdLink.scope} />
           <div className="flex items-center gap-2">
             <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2.5 py-1.5 font-mono text-sm text-muted-foreground">
               {buildShareUrl(createdLink.slug)}
@@ -150,6 +236,7 @@ export function ShareDialog(props: {
               <TableHeader>
                 <TableRow>
                   <TableHead>Link</TableHead>
+                  <TableHead>Access</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead>Expires</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -159,6 +246,9 @@ export function ShareDialog(props: {
                 {activeLinks.map((link) => (
                   <TableRow key={link.id}>
                     <TableCell className="font-mono text-base">{link.id.slice(0, 14)}…</TableCell>
+                    <TableCell>
+                      <ScopeBadge scope={link.scope} />
+                    </TableCell>
                     <TableCell className="text-base text-muted-foreground">
                       {formatRelativeTime(link.createdAt)}
                     </TableCell>

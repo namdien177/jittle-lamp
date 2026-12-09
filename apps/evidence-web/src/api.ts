@@ -9,14 +9,44 @@ import type {
 
 export type FetchToken = () => Promise<string | null>;
 
+/** A failed API call; `code` is the backend's error code, such as AUTH_INVITE_REQUIRED. */
+export class ApiError extends Error {
+	readonly code: string | null;
+	readonly status: number;
+
+	constructor(message: string, code: string | null, status: number) {
+		super(message);
+		this.name = "ApiError";
+		this.code = code;
+		this.status = status;
+	}
+}
+
 async function readApiError(
 	response: Response,
-	fallback: string,
-): Promise<string> {
+	fallback = `Request failed (${response.status}).`,
+): Promise<ApiError> {
 	const payload = (await response.json().catch(() => null)) as {
-		error?: { message?: string };
+		error?: { message?: string; code?: string };
 	} | null;
-	return payload?.error?.message ?? fallback;
+	return new ApiError(
+		payload?.error?.message ?? fallback,
+		payload?.error?.code ?? null,
+		response.status,
+	);
+}
+
+// For routes anyone can call, such as opening a public share link.
+async function publicFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+	const headers = new Headers(init.headers);
+	if (!headers.has("content-type") && init.body) {
+		headers.set("content-type", "application/json");
+	}
+	const response = await fetch(`${apiOrigin}${path}`, { ...init, headers });
+	if (!response.ok) {
+		throw await readApiError(response);
+	}
+	return (await response.json()) as T;
 }
 
 async function authedFetch<T>(
@@ -35,9 +65,7 @@ async function authedFetch<T>(
 
 	const response = await fetch(`${apiOrigin}${path}`, { ...init, headers });
 	if (!response.ok) {
-		throw new Error(
-			await readApiError(response, `Request failed (${response.status}).`),
-		);
+		throw await readApiError(response);
 	}
 	return (await response.json()) as T;
 }
@@ -372,12 +400,27 @@ export type ResolveShareLinkResponse = {
 	};
 };
 
+/** "internal": members of the organisation, signed in. "public": anyone with the password. */
+export type ShareLinkScope = "internal" | "public";
+
+export type PublicShareLink = {
+	slug: string;
+	expiresAt: number;
+	scope: "public";
+};
+
+export type EvidencePlayback = {
+	evidence: ApiEvidenceSummary;
+	artifacts: EvidenceArtifact[];
+	readUrls: Array<ArtifactReadUrl & { artifactId: string }>;
+};
+
 export type ApiShareLinkSummary = {
 	id: string;
 	slug: string;
 	evidenceId: string;
 	orgId: string;
-	scope: "internal";
+	scope: ShareLinkScope;
 	createdAt: number;
 	expiresAt: number;
 	revokedAt: number | null;
@@ -391,7 +434,7 @@ export type CreatedShareLink = {
 	evidenceId: string;
 	orgId: string;
 	expiresAt: number;
-	scope: "internal";
+	scope: ShareLinkScope;
 };
 
 export type EvidenceUploadArtifactKind =
@@ -497,8 +540,9 @@ export const api = {
 			body: payload.slice().buffer as ArrayBuffer,
 		});
 		if (!response.ok) {
-			throw new Error(
-				await readApiError(response, `Upload failed (${response.status}).`),
+			throw await readApiError(
+				response,
+				`Upload failed (${response.status}).`,
 			);
 		}
 	},
@@ -580,7 +624,7 @@ export const api = {
 	},
 
   loadEvidencePlayback: (getToken: FetchToken, evidenceId: string, orgId?: string, signal?: AbortSignal) =>
-    authedFetch<{ evidence: ApiEvidenceSummary; artifacts: EvidenceArtifact[]; readUrls: Array<ArtifactReadUrl & { artifactId: string }> }>(
+    authedFetch<EvidencePlayback>(
       getToken, `/evidences/${encodeURIComponent(evidenceId)}/playback${orgId ? `?orgId=${encodeURIComponent(orgId)}` : ""}`,
       signal ? { signal } : undefined
     ),
@@ -707,14 +751,32 @@ export const api = {
 	createShareLink: (
 		getToken: FetchToken,
 		evidenceId: string,
-		expiresInMs?: number,
+		input: {
+			expiresInMs: number;
+			scope: ShareLinkScope;
+			password: string | undefined;
+		},
 	) =>
 		authedFetch<{ shareLink: CreatedShareLink }>(
 			getToken,
 			`/evidences/${encodeURIComponent(evidenceId)}/share-links`,
 			{
 				method: "POST",
-				body: JSON.stringify(expiresInMs !== undefined ? { expiresInMs } : {}),
+				body: JSON.stringify(input),
+			},
+		),
+
+	lookupPublicShareLink: (slug: string) =>
+		publicFetch<{ shareLink: PublicShareLink }>(
+			`/public/share-links/${encodeURIComponent(slug)}`,
+		),
+
+	unlockPublicShareLink: (slug: string, password: string) =>
+		publicFetch<EvidencePlayback>(
+			`/public/share-links/${encodeURIComponent(slug)}/unlock`,
+			{
+				method: "POST",
+				body: JSON.stringify({ password }),
 			},
 		),
 

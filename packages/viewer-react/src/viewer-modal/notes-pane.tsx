@@ -54,7 +54,7 @@ function resizeComposerTextarea(textarea: HTMLTextAreaElement): void {
   textarea.style.overflowY = overflowY;
 }
 
-export function ViewerNotesPane(props: ViewerModalProps): React.JSX.Element {
+export function ViewerNotesPane(props: ViewerModalProps): React.JSX.Element | null {
   const hasDiscussion = props.discussionComments !== undefined;
   const discussionValue = props.discussionValue ?? "";
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -66,6 +66,13 @@ export function ViewerNotesPane(props: ViewerModalProps): React.JSX.Element {
 
     resizeComposerTextarea(composerTextareaRef.current);
   }, [discussionValue, hasDiscussion]);
+
+  // A watch-only viewer of evidence without notes or tags has nothing to show here.
+  const hasNotes = !props.notesReadOnly || props.notesValue.length > 0;
+  const hasTags = getSessionTagRailItems(props).length > 0 || props.canUpdateEvidenceTags === true;
+  if (!hasDiscussion && !hasNotes && !hasTags) {
+    return null;
+  }
 
   const supplemental = <>
       <SessionTagRail {...props} />
