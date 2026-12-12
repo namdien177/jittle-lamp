@@ -9,6 +9,8 @@ import {
 	evidenceArtifacts,
 	evidences,
 	organizationMembers,
+	organizationMigrationLinks,
+	organizationMigrationStates,
 	organizationStorageDailyUsage,
 	organizations,
 	users,
@@ -18,6 +20,7 @@ import {
 	ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES,
 	startOfUtcDay,
 } from "../src/services/daily-upload-quota";
+import { cleanupAbandonedEvidenceUploads } from "../src/services/evidence-maintenance";
 import { recordStorageDailyUsage } from "../src/services/organization-storage";
 import { createStorageTransferWorker } from "../src/services/storage-transfer";
 import { ensureUserAndPersonalOrganization } from "../src/services/user-provisioning";
@@ -232,11 +235,104 @@ const setup = async () => {
 		seedArtifact,
 		storageInput,
 		developerToken,
+		storageRegistry: created.storageRegistry,
 		transfers: created.organizationStorage?.transfers,
 	};
 };
 
 describe("organization storage", () => {
+	it("stops cleaning an organisation when a migration makes it read-only between batches", async () => {
+		const ctx = await setup();
+		const [link] = await ctx.db
+			.insert(organizationMigrationLinks)
+			.values({
+				direction: "outbound",
+				localOrganizationId: ctx.org.id,
+				remoteInstanceId: crypto.randomUUID(),
+				remoteApiOrigin: "https://target.example.test",
+				remoteWebOrigin: "https://target.example.test",
+				protocolVersion: "1.0",
+			})
+			.returning();
+		if (!link) throw new Error("Missing link");
+
+		const drafts = Array.from({ length: 501 }, () => ({
+			id: crypto.randomUUID(),
+			orgId: ctx.org.id,
+			createdBy: ctx.admin.userId,
+			title: "Abandoned draft",
+			sourceType: "browser",
+			createdAt: 1,
+		}));
+		await ctx.db.insert(evidences).values(drafts);
+		await ctx.db.insert(evidenceArtifacts).values(
+			drafts.map(({ id }) => ({
+				evidenceId: id,
+				s3Key: id,
+				kind: "recording" as const,
+				mimeType: "video/webm",
+				bytes: 1,
+				checksum: "test",
+				uploadStatus: "uploading" as const,
+			})),
+		);
+		const storage = {
+			...ctx.storageRegistry,
+			deleteObjects: async () => {
+				await ctx.db
+					.insert(organizationMigrationStates)
+					.values({
+						organizationId: ctx.org.id,
+						linkId: link.id,
+						role: "source",
+						accessState: "finalizing_read_only",
+					})
+					.onConflictDoNothing();
+				return { failed: 0 };
+			},
+		};
+		expect(await cleanupAbandonedEvidenceUploads(ctx.db, storage)).toBe(500);
+		expect(await ctx.db.query.evidences.findMany()).toHaveLength(1);
+	});
+
+	it("cleans only abandoned drafts and keeps objects shared with uploaded evidence", async () => {
+		const ctx = await setup();
+		const bucket = "jittle-lamp-default";
+		const input = { createdBy: ctx.admin.userId, bucket };
+		const live = await ctx.seedArtifact(input);
+		const shared = await ctx.seedArtifact({
+			...input,
+			s3Key: live.artifact.s3Key,
+		});
+		const abandoned = await ctx.seedArtifact(input);
+		const recent = await ctx.seedArtifact(input);
+		const now = Date.now();
+		for (const entry of [live, shared, abandoned]) {
+			await ctx.db
+				.update(evidences)
+				.set({ createdAt: 1 })
+				.where(eq(evidences.id, entry.evidence.id));
+		}
+		for (const entry of [shared, abandoned, recent]) {
+			await ctx.db
+				.update(evidenceArtifacts)
+				.set({ uploadStatus: "uploading" })
+				.where(eq(evidenceArtifacts.id, entry.artifact.id));
+		}
+
+		expect(
+			await cleanupAbandonedEvidenceUploads(ctx.db, ctx.storageRegistry, now),
+		).toBe(2);
+		const remaining = await ctx.db.query.evidences.findMany({
+			columns: { id: true },
+		});
+		expect(remaining).toHaveLength(2);
+		expect(remaining).toContainEqual({ id: live.evidence.id });
+		expect(remaining).toContainEqual({ id: recent.evidence.id });
+		expect(ctx.s3.bucket(bucket).has(live.artifact.s3Key)).toBe(true);
+		expect(ctx.s3.bucket(bucket).has(abandoned.artifact.s3Key)).toBe(false);
+	});
+
 	it("reports usage to every member and keeps configuration to managers", async () => {
 		const ctx = await setup();
 		const now = Date.now();

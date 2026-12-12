@@ -537,7 +537,7 @@ export const api = {
 				authorization: `Bearer ${token}`,
 				"content-type": mimeType,
 			},
-			body: payload.slice().buffer as ArrayBuffer,
+			body: payload as Uint8Array<ArrayBuffer>,
 		});
 		if (!response.ok) {
 			throw await readApiError(

@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import {
-  buildVisibleActionRows,
-  buildSectionTimeline,
+  groupActionRows,
+  selectRowRange,
+  filterSectionTimeline,
   findActiveIndex,
   formatOffset,
   getStepAnnotations,
@@ -18,7 +19,6 @@ import {
   deriveTimelineLaneMarks,
   filterTimelineByStep,
   getContiguousMergeableSelection,
-  selectActionRange,
   selectSingleAction,
   toggleActionSelection,
   type ViewerCoreState
@@ -29,6 +29,7 @@ import {
   buildCurl,
   buildViewerStepChips,
   getResponseBodyString,
+  getVisibleRows,
   type ViewerContextMenuState,
   type ViewerEvidenceTag,
   type ViewerDiscussionComment,
@@ -102,10 +103,8 @@ export type EvidenceViewerContentProps = {
   infoPanel?: React.ReactNode;
 };
 
-type SectionItem = ReturnType<typeof buildSectionTimeline>[number] & {
+type SectionItem = TimelineItem & {
   mergedRangeText?: string;
-  rangeStartMs?: number;
-  rangeEndMs?: number;
 };
 
 type MergeDialogState = Pick<ViewerCoreState, "mergeDialogOpen" | "mergeDialogValue" | "mergeDialogError" | "pendingMergeActionIds">;
@@ -256,20 +255,21 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
     seekToStep(activeStepId);
   }, [stepControlled, activeStepId, seekToStep]);
 
+  const requestQuery = activeSection === "network" ? networkSearchQuery : "";
   const sectionItems = useMemo<SectionItem[]>(() => {
-    const sectionTimeline = buildSectionTimeline(archive, activeSection, networkSubtypeFilter, networkSearchQuery);
+    const sectionTimeline = filterSectionTimeline(loadedTimeline, activeSection, networkSubtypeFilter, requestQuery);
     const baseItems =
       activeStepId === null ? sectionTimeline : filterTimelineByStep(sectionTimeline, stepAnnotations, activeStepId);
-    if (activeSection !== "actions") return baseItems;
+    // The loader already sorted and labelled every event. Only merged actions need synthetic rows.
+    if (activeSection !== "actions" || mergeGroups.length === 0) return baseItems;
 
     const itemsById = new Map(baseItems.map((item) => [item.id, item]));
-    const rows = buildVisibleActionRows(archive, mergeGroups);
+    const rows = groupActionRows(baseItems, mergeGroups);
 
     return rows
       .map((row) => {
         if (row.memberActionIds.length === 1) {
-          const item = itemsById.get(row.id);
-          return item ? { ...item, rangeStartMs: item.offsetMs, rangeEndMs: item.offsetMs } : undefined;
+          return itemsById.get(row.id);
         }
 
         const memberItems = row.memberActionIds
@@ -288,13 +288,11 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
           offsetMs: firstMs,
           label: group.label,
           tags: group.tags,
-          mergedRangeText: `${formatOffset(firstMs)}–${formatOffset(lastMs)}`,
-          rangeStartMs: firstMs,
-          rangeEndMs: lastMs
+          mergedRangeText: `${formatOffset(firstMs)}–${formatOffset(lastMs)}`
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== undefined);
-  }, [archive, activeSection, networkSubtypeFilter, networkSearchQuery, mergeGroups, activeStepId, stepAnnotations]);
+  }, [loadedTimeline, activeSection, networkSubtypeFilter, requestQuery, mergeGroups, activeStepId, stepAnnotations]);
 
   const showFeedback = (text: string, tone: FeedbackTone): void => setFeedback({ text, tone });
   const dismissFeedback = (): void => setFeedback(null);
@@ -314,13 +312,9 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         setSelectedActionIds(selection.selectedActionIds);
         setAnchorActionId(selection.anchorActionId);
       } else if (event.shiftKey && anchorActionId) {
-        const selection = selectActionRange(
-          archive,
-          mergeGroups,
-          { selectedActionIds, anchorActionId },
-          itemId
-        );
-        setSelectedActionIds(selection.selectedActionIds);
+        const visible = getVisibleRows(activeSection, rows, networkSearchQuery);
+        const range = selectRowRange(visible, anchorActionId, itemId);
+        if (range.length > 0) setSelectedActionIds(new Set(range));
       } else {
         const selection = selectSingleAction(itemId);
         setSelectedActionIds(selection.selectedActionIds);
@@ -607,11 +601,13 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         searchQuery={networkSearchQuery}
         onSearchChange={(query) => {
           setNetworkSearchQuery(query);
+          setActiveIndex(-1);
           setNetworkDetailIndex(null);
         }}
         subtypeFilter={networkSubtypeFilter}
         onSubtypeFilterChange={(subtype) => {
           setNetworkSubtypeFilter(subtype);
+          setActiveIndex(-1);
           setNetworkDetailIndex(null);
         }}
         rows={rows}

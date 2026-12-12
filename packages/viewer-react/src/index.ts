@@ -28,6 +28,7 @@ export type {
   JittleRouterMode
 } from "./routing";
 
+export { getVisibleRows } from "./viewer-modal/evidence-pane";
 export { ViewerModal, buildCurl, buildViewerStepChips, getResponseBodyString } from "./viewer-modal";
 export type {
   ViewerModalProps,

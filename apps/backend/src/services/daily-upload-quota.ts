@@ -1,6 +1,7 @@
 import { and, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
 
 import { evidenceArtifacts, evidences, organizations } from "../db/schema";
+import { artifactsByEvidence } from "../db/tables/evidence-artifacts";
 import type { BackendDb } from "./user-provisioning";
 
 // Daily cap on bytes added to the JittleLamp default storage. Organisations writing to their own
@@ -66,8 +67,11 @@ export const getDailyUploadQuota = async (
 		.select({
 			usedBytes: sql<number>`coalesce(sum(${evidenceArtifacts.bytes}), 0)`,
 		})
-		.from(evidenceArtifacts)
-		.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+		.from(evidences)
+		.innerJoin(
+			artifactsByEvidence,
+			eq(evidences.id, evidenceArtifacts.evidenceId),
+		)
 		.where(
 			and(
 				eq(evidences.orgId, orgId),

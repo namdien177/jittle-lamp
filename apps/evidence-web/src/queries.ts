@@ -42,7 +42,7 @@ import {
 	clearCachedInactiveAiAccessTokenSecrets,
 } from "./ai-prompt";
 import { useAuth } from "./auth";
-import { type LoadedSession, loadRemoteSessionArtifacts } from "./loader";
+import { alignRecordingArtifact, type LoadedSession, loadRemoteSessionArtifacts } from "./loader";
 import { migrationPollingInterval } from "./migration-ui-state";
 import { testKeys } from "./test-cases/query-keys";
 
@@ -1213,13 +1213,18 @@ async function loadPlaybackSession(input: {
 		...(signal ? { signal } : {}),
 	});
 
+	const download = recordingArtifact ?? videoArtifact;
+	if (download.mimeType === "video/mp4" || download.mimeType === "video/webm") {
+		alignRecordingArtifact(session.archive, download.mimeType, download.bytes);
+	}
+
 	return {
 		session,
 		evidence: playback.evidence,
 		evidenceId: playback.evidence.id,
 		shareSlug: input.shareSlug,
 		orgId: input.orgId,
-		recordingArtifact: recordingArtifact ?? videoArtifact,
+		recordingArtifact: download,
 		videoArtifact,
 		archiveArtifact,
 		videoReadUrl,

@@ -1,4 +1,4 @@
-import { sessionArchiveSchema, type SessionArchive } from "@jittle-lamp/shared";
+import { parseSessionArchiveJson, type SessionArchive } from "@jittle-lamp/shared";
 
 export type PendingRecording = {
   sessionId: string;
@@ -30,14 +30,20 @@ async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
 }
 
 export async function storePendingRecording(recording: PendingRecording): Promise<void> {
-  await withStore("readwrite", (store) => store.put(recording, recording.sessionId));
+  // The exported JSON already contains the archive. A second structured clone can exceed
+  // IndexedDB's per-value limit for long sessions even when there is plenty of disk space.
+  const { archive: _archive, ...stored } = recording;
+  await withStore("readwrite", (store) => store.put(stored, recording.sessionId));
 }
 
 export async function readPendingRecording(sessionId: string): Promise<PendingRecording | null> {
   const value = await withStore("readonly", (store) => store.get(sessionId));
   if (!value) return null;
-  const archive = sessionArchiveSchema.parse(value.archive);
-  if (archive.sessionId !== sessionId || !(value.recordingBlob instanceof Blob) || !(value.jsonBlob instanceof Blob)) {
+  if (!(value.recordingBlob instanceof Blob) || !(value.jsonBlob instanceof Blob)) {
+    throw new Error("The saved recording could not be read.");
+  }
+  const archive = parseSessionArchiveJson(await value.jsonBlob.text());
+  if (archive.sessionId !== sessionId) {
     throw new Error("The saved recording could not be read.");
   }
   return { sessionId, archive, recordingBlob: value.recordingBlob, jsonBlob: value.jsonBlob,

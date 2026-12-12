@@ -1,10 +1,21 @@
-import { and, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import {
+	and,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	notExists,
+	notInArray,
+	sql,
+} from "drizzle-orm";
 
 import {
 	evidenceArtifacts,
 	evidences,
 	organizationMigrationStates,
 } from "../db/schema";
+import { artifactsByEvidence } from "../db/tables/evidence-artifacts";
 import type { ArtifactObjectRef, StorageRegistry } from "./storage-registry";
 import type { BackendDb } from "./user-provisioning";
 
@@ -23,17 +34,22 @@ const RETENTION_PAUSED_STATES = [
 	"ready_to_activate",
 ] as const;
 
-const retentionPausedOrganizationIds = async (db: BackendDb) =>
-	new Set(
-		(
-			await db.query.organizationMigrationStates.findMany({
-				where: inArray(organizationMigrationStates.accessState, [
-					...RETENTION_PAUSED_STATES,
-				]),
-				columns: { organizationId: true },
-			})
-		).map((state) => state.organizationId),
-	);
+const pausedOrganizations = (db: BackendDb) =>
+	db
+		.select({ organizationId: organizationMigrationStates.organizationId })
+		.from(organizationMigrationStates)
+		.where(
+			inArray(organizationMigrationStates.accessState, [
+				...RETENTION_PAUSED_STATES,
+			]),
+		);
+
+const retentionPausedOrganizationIds = async (db: BackendDb) => {
+	const paused = new Set<string>();
+	for (const row of await pausedOrganizations(db))
+		paused.add(row.organizationId);
+	return paused;
+};
 
 // Copies of an evidence share objects, so an object is deleted only when no artifact row in the
 // same storage still references its key.
@@ -62,6 +78,8 @@ export const deleteUnreferencedArtifactKeys = async (
 	await storage.deleteObjects([...unique.values()]);
 };
 
+const evidenceId = (row: { id: string }) => row.id;
+
 /**
  * Removes evidence rows (and their cascaded artifacts / desktop sessions /
  * share links) that were created via an upload start but never had any artifact
@@ -76,55 +94,44 @@ export const cleanupAbandonedEvidenceUploads = async (
 ): Promise<number> => {
 	const cutoff = now - graceMs;
 
-	const staleEvidences = await db.query.evidences.findMany({
-		where: and(lt(evidences.createdAt, cutoff), isNull(evidences.deletedAt)),
-		columns: { id: true, orgId: true },
-	});
-	const paused = await retentionPausedOrganizationIds(db);
-	const eligibleEvidences = staleEvidences.filter(
-		(evidence) => !paused.has(evidence.orgId),
+	// Check for a successful upload in SQLite. Loading every old recording and its
+	// objects here also exceeded SQLite's bind limit on large libraries.
+	const abandoned = and(
+		lt(evidences.createdAt, cutoff),
+		isNull(evidences.deletedAt),
+		notInArray(evidences.orgId, pausedOrganizations(db)),
+		notExists(
+			db
+				.select({ exists: sql`1` })
+				.from(artifactsByEvidence)
+				.where(
+					and(
+						eq(evidenceArtifacts.evidenceId, evidences.id),
+						eq(evidenceArtifacts.uploadStatus, "uploaded"),
+					),
+				),
+		),
 	);
-	if (eligibleEvidences.length === 0) {
-		return 0;
+	const candidates = await db
+		.select({ id: evidences.id })
+		.from(evidences)
+		.where(abandoned);
+	let removed = 0;
+	for (let start = 0; start < candidates.length; start += 500) {
+		const batch = candidates.slice(start, start + 500).map(evidenceId);
+		const artifacts = await db.query.evidenceArtifacts.findMany({
+			where: inArray(evidenceArtifacts.evidenceId, batch),
+			columns: { s3Key: true, storageId: true },
+		});
+		// An upload may have finished or a migration may have paused retention between batches.
+		const deleted = await db
+			.delete(evidences)
+			.where(and(inArray(evidences.id, batch), abandoned))
+			.returning({ id: evidences.id });
+		removed += deleted.length;
+		await deleteUnreferencedArtifactKeys(db, storage, artifacts);
 	}
-
-	const staleEvidenceIds = eligibleEvidences.map((evidence) => evidence.id);
-	const artifacts = await db.query.evidenceArtifacts.findMany({
-		where: inArray(evidenceArtifacts.evidenceId, staleEvidenceIds),
-		columns: {
-			evidenceId: true,
-			s3Key: true,
-			storageId: true,
-			uploadStatus: true,
-		},
-	});
-
-	const hasUploadedByEvidence = new Map<string, boolean>();
-	const keysByEvidence = new Map<string, ArtifactObjectRef[]>();
-	for (const artifact of artifacts) {
-		if (artifact.uploadStatus === "uploaded") {
-			hasUploadedByEvidence.set(artifact.evidenceId, true);
-		}
-		const keys = keysByEvidence.get(artifact.evidenceId) ?? [];
-		keys.push({ storageId: artifact.storageId, s3Key: artifact.s3Key });
-		keysByEvidence.set(artifact.evidenceId, keys);
-	}
-
-	const abandonedEvidenceIds = staleEvidenceIds.filter(
-		(evidenceId) => !hasUploadedByEvidence.get(evidenceId),
-	);
-	if (abandonedEvidenceIds.length === 0) {
-		return 0;
-	}
-
-	await db.delete(evidences).where(inArray(evidences.id, abandonedEvidenceIds));
-
-	const orphanedKeys = abandonedEvidenceIds.flatMap(
-		(evidenceId) => keysByEvidence.get(evidenceId) ?? [],
-	);
-	await deleteUnreferencedArtifactKeys(db, storage, orphanedKeys);
-
-	return abandonedEvidenceIds.length;
+	return removed;
 };
 
 export const purgeExpiredDeletedEvidences = async (

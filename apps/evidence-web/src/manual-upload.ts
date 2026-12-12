@@ -1,7 +1,5 @@
-import { unzipSync } from "fflate";
 import {
   parseSessionArchiveJson,
-  pickSessionBundleFiles,
   sessionArchiveFileName,
   sessionArchiveSchema,
   sessionSchemaVersion,
@@ -13,6 +11,7 @@ import {
   type FetchToken,
   type ManualEvidenceUploadArtifact,
 } from "./api";
+import { readSessionBundle } from "./loader";
 
 type PreparedArtifact = ManualEvidenceUploadArtifact & {
   payload: Uint8Array;
@@ -93,9 +92,7 @@ function createSessionId(): string {
 }
 
 async function sha256Hex(payload: Uint8Array): Promise<string> {
-  const stablePayload = new Uint8Array(payload.byteLength);
-  stablePayload.set(payload);
-  const digest = await crypto.subtle.digest("SHA-256", stablePayload.buffer);
+  const digest = await crypto.subtle.digest("SHA-256", payload as Uint8Array<ArrayBuffer>);
   return Array.from(new Uint8Array(digest))
     .map((part) => part.toString(16).padStart(2, "0"))
     .join("");
@@ -255,9 +252,7 @@ async function prepareZipUpload(file: File): Promise<PreparedManualUpload> {
   let recordingMimeType: string;
   let archive: SessionArchive;
   try {
-    const zipBytes = new Uint8Array(await file.arrayBuffer());
-    const files = unzipSync(zipBytes);
-    const picked = pickSessionBundleFiles(files);
+    const picked = await readSessionBundle(file);
     archiveJson = picked.archiveJson;
     recordingBytes = picked.recording;
     recordingFileName = picked.recordingFileName;
@@ -278,13 +273,13 @@ async function prepareZipUpload(file: File): Promise<PreparedManualUpload> {
     key: "recording",
     kind: "recording",
     mimeType: recordingArtifact?.mimeType || recordingMimeType,
-    payload: Uint8Array.from(recordingBytes),
+    payload: recordingBytes,
   });
   const archiveArtifact = await toPreparedArtifact({
     key: "archive",
     kind: "network-log",
     mimeType: "application/json",
-    payload: Uint8Array.from(archiveJson),
+    payload: archiveJson,
   });
   const artifacts = [recording, archiveArtifact];
 

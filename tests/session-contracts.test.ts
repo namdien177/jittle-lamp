@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   appendDraftEvent,
   buildTimeline,
+  buildVisibleActionRows,
   createSessionArchive,
   createSessionDraft,
   findRecordingArtifact,
@@ -436,6 +437,7 @@ describe("session archive v5", () => {
     expect(stored?.payload).toMatchObject({ kind: "integration", integration: "sql", profile: "PCF_UAT_DB", rowCount: 2 });
     const item = buildTimeline(archive).find((candidate) => candidate.id === "act-sql-1");
     expect(item?.kind).toBe("integration");
+    expect(buildVisibleActionRows(archive, [])).toContainEqual({ id: entry.id, memberActionIds: [entry.id] });
     expect(item?.label.split("\n")[0]).toBe("SQL PCF_UAT_DB · 2 rows · 42ms");
     expect(parseIntegrationLabel(item?.label ?? "")).toEqual({
       header: "SQL PCF_UAT_DB · 2 rows · 42ms",

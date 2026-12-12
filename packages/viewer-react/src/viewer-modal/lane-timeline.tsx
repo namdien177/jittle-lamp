@@ -68,6 +68,16 @@ function groupMarksByLane(marks: readonly TimelineLaneMark[], durationMs: number
   for (const mark of marks) {
     if (mark.offsetMs > durationMs) continue;
     const group = groups.get(mark.lane) ?? [];
+    // Overlapping request bars of the same colour cover one continuous interval.
+    // Coalesce only the paint work. Each request stays available in the list and search.
+    const previous = group.at(-1);
+    if (mark.lane === "network" && mark.durationMs && previous?.durationMs &&
+        previous.severity === mark.severity && mark.offsetMs >= previous.offsetMs &&
+        mark.offsetMs <= previous.offsetMs + previous.durationMs) {
+      const durationMs = Math.max(previous.durationMs, mark.offsetMs + mark.durationMs - previous.offsetMs);
+      group[group.length - 1] = { ...previous, durationMs };
+      continue;
+    }
     group.push(mark);
     groups.set(mark.lane, group);
   }
