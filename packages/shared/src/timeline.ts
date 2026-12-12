@@ -176,33 +176,40 @@ export function buildSectionTimeline(
   subtypeFilter: NetworkSubtype | "all" = "all",
   networkSearchQuery = ""
 ): TimelineItem[] {
-  let mixed = buildTimeline(archive).filter((item) => item.section === section);
-  if (section === "actions") {
-    mixed = mixed.filter((item) => item.kind === "interaction" || item.kind === "error");
-  }
+  return filterSectionTimeline(buildTimeline(archive), section, subtypeFilter, networkSearchQuery);
+}
 
-  if (section === "network" && subtypeFilter !== "all") {
-    mixed = mixed.filter((item) => item.subtype === subtypeFilter);
-  }
+export function filterSectionTimeline(
+  timeline: readonly TimelineItem[],
+  section: TimelineSection,
+  subtypeFilter: NetworkSubtype | "all" = "all",
+  networkSearchQuery = ""
+): TimelineItem[] {
+  const query = networkSearchQuery.trim();
 
-  if (section === "network" && networkSearchQuery.trim()) {
-    mixed = mixed.filter((item) => matchesNetworkSearch(item, networkSearchQuery));
+  const items: TimelineItem[] = [];
+  for (const item of timeline) {
+    if (item.section !== section || item.kind === "lifecycle") continue;
+    if (section === "network" && subtypeFilter !== "all" && item.subtype !== subtypeFilter) continue;
+    if (section === "network" && query && !matchesNetworkSearch(item, query)) continue;
+    items.push(item);
   }
-
-  return mixed;
+  return items;
 }
 
 export function findActiveIndex(items: ReadonlyArray<TimelineItem>, currentTimeMs: number): number {
-  let result = -1;
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (item !== undefined && item.offsetMs <= currentTimeMs) {
-      result = i;
-    } else {
-      break;
+  // The timeline is sorted. Find the first item after the playhead, including all ties.
+  let start = 0;
+  let end = items.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (items[middle]!.offsetMs <= currentTimeMs) {
+      start = middle + 1;
+      continue;
     }
+    end = middle;
   }
-  return result;
+  return start - 1;
 }
 
 export function formatOffset(offsetMs: number): string {
@@ -218,13 +225,24 @@ export function buildVisibleActionRows(
   archive: SessionArchive,
   mergeGroups: ReadonlyArray<ActionMergeGroup>
 ): VisibleActionRow[] {
-  const actionItems = buildSectionTimeline(archive, "actions");
+  return groupActionRows(buildSectionTimeline(archive, "actions"), mergeGroups);
+}
+
+export function groupActionRows(
+  actionItems: readonly TimelineItem[],
+  mergeGroups: ReadonlyArray<ActionMergeGroup>
+): VisibleActionRow[] {
   const rows: VisibleActionRow[] = [];
   const seenGroupIds = new Set<string>();
-  const mergedMemberIds = new Set(mergeGroups.flatMap((group) => group.memberIds));
+  const groupByMember = new Map<string, ActionMergeGroup>();
+  for (const group of mergeGroups) {
+    for (const memberId of group.memberIds) {
+      if (!groupByMember.has(memberId)) groupByMember.set(memberId, group);
+    }
+  }
 
   for (const item of actionItems) {
-    const group = mergeGroups.find((candidate) => candidate.memberIds.includes(item.id));
+    const group = groupByMember.get(item.id);
     if (group) {
       if (seenGroupIds.has(group.id)) {
         continue;
@@ -234,10 +252,6 @@ export function buildVisibleActionRows(
         id: group.id,
         memberActionIds: [...group.memberIds]
       });
-      continue;
-    }
-
-    if (mergedMemberIds.has(item.id)) {
       continue;
     }
 
@@ -256,7 +270,10 @@ export function buildVisibleActionRangeSelection(
   anchorId: string,
   targetId: string
 ): string[] {
-  const visibleRows = buildVisibleActionRows(archive, mergeGroups);
+  return selectRowRange(buildVisibleActionRows(archive, mergeGroups), anchorId, targetId);
+}
+
+export function selectRowRange(visibleRows: readonly { id: string }[], anchorId: string, targetId: string): string[] {
   const visibleIds = visibleRows.map((row) => row.id);
   const anchorIdx = visibleIds.indexOf(anchorId);
   const targetIdx = visibleIds.indexOf(targetId);

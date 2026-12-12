@@ -1303,7 +1303,7 @@ function finalizeArchiveForExport(
     if (artifactBytes(updatedArchive, "session.archive.json") === artifactBytes(nextArchive, "session.archive.json")) {
       return {
         archive: updatedArchive,
-        jsonBlob: new Blob([stringifyArchive(updatedArchive)], { type: "application/json" })
+        jsonBlob
       };
     }
 

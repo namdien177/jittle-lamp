@@ -1,4 +1,4 @@
-import { evidenceRowHeight, getRowWindow } from "./row-window";
+import { getRowWindow, rowOffsets } from "./row-window";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import { ChevronsLeft, ChevronsRight, GripVertical, ListTree } from "lucide-react";
@@ -45,7 +45,7 @@ function clampStreamWidth(width: number): number {
   return Math.min(MAX_STREAM_WIDTH, Math.max(MIN_STREAM_WIDTH, Math.round(width)));
 }
 
-function getVisibleRows(tab: EvidenceTab, rows: ViewerModalRow[], searchQuery: string): ViewerModalRow[] {
+export function getVisibleRows(tab: EvidenceTab, rows: ViewerModalRow[], searchQuery: string): ViewerModalRow[] {
   if (tab === "about") return [];
   return applyClientSearch(rows, searchQuery, tab);
 }
@@ -117,9 +117,28 @@ export function EvidencePane(props: ViewerModalProps): React.JSX.Element {
   } as const;
   const filteredRows = useMemo(() => getVisibleRows(activeTab, props.rows, props.searchQuery), [activeTab, props.rows, props.searchQuery]);
   const [viewport, setViewport] = useState({ top: 0, height: 600 });
+  const [heights, setHeights] = useState(new Map<string, number>());
+  const offsets = useMemo(() => rowOffsets(filteredRows, heights), [filteredRows, heights]);
   const virtual = props.compact && filteredRows.length > 100;
-  const rowWindow = virtual ? getRowWindow(filteredRows.length, viewport.top, viewport.height) :
-    { start: 0, end: filteredRows.length, before: 0, after: 0 };
+  let rowWindow = { start: 0, end: filteredRows.length, before: 0, after: 0 };
+  if (virtual) rowWindow = getRowWindow(offsets, viewport.top, viewport.height);
+  useLayoutEffect(() => {
+    const list = timelineRef.current;
+    // Only integration rows can change height as samples open or statements wrap.
+    if (!virtual || !list || activeTab !== "actions") return;
+    const observer = new ResizeObserver(entries => {
+      setHeights(previous => {
+        const next = new Map(previous);
+        for (const entry of entries) {
+          const id = entry.target.getAttribute("data-group-id");
+          if (id && entry.contentRect.height > 0) next.set(id, entry.contentRect.height);
+        }
+        return next;
+      });
+    });
+    for (const group of list.querySelectorAll("[data-group-id]")) observer.observe(group);
+    return () => observer.disconnect();
+  }, [activeTab, collapsed, filteredRows, rowWindow.start, rowWindow.end, timelineRef, virtual]);
   useEffect(() => {
     const list = timelineRef.current;
     if (!list) return;
@@ -140,12 +159,12 @@ export function EvidencePane(props: ViewerModalProps): React.JSX.Element {
     const index = filteredRows.findIndex(row => row.id === props.activeItemId);
     const list = timelineRef.current;
     if (!list || index < 0) return;
-    const top = index * evidenceRowHeight;
-    if (top < list.scrollTop || top + evidenceRowHeight > list.scrollTop + list.clientHeight) {
+    const top = offsets[index]!;
+    if (top < list.scrollTop || offsets[index + 1]! > list.scrollTop + list.clientHeight) {
       list.scrollTop = Math.max(0, top - list.clientHeight / 2);
       setViewport({ top: list.scrollTop, height: list.clientHeight });
     }
-  }, [props.activeItemId, props.autoFollow, filteredRows, virtual, timelineRef]);
+  }, [props.activeItemId, props.autoFollow, filteredRows, offsets, virtual, timelineRef]);
   const activeCountValue = getCountValue(activeTab, filteredRows.length);
   const activeCountLabel = getCountLabel(activeTab, filteredRows.length);
   const activeCountTitle = getCountTitle(activeTab);
@@ -315,6 +334,8 @@ export function EvidencePane(props: ViewerModalProps): React.JSX.Element {
                 if (virtual) setViewport({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight });
               }}
               onKeyDown={event => {
+                // Native paging scrolls the list without firing wheel or pointer events.
+                if (["Home", "End", "PageUp", "PageDown"].includes(event.key)) props.onUserScroll?.();
                 if (!virtual || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
                 const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-item-id]");
                 const current = filteredRows.findIndex(row => row.id === button?.dataset.itemId);
@@ -323,8 +344,8 @@ export function EvidencePane(props: ViewerModalProps): React.JSX.Element {
                 if (!row) return;
                 event.preventDefault();
                 props.onUserScroll?.();
-                event.currentTarget.scrollTop = next * evidenceRowHeight;
-                setViewport({ top: next * evidenceRowHeight, height: event.currentTarget.clientHeight });
+                event.currentTarget.scrollTop = offsets[next]!;
+                setViewport({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight });
                 requestAnimationFrame(() => {
                   const buttons = timelineRef.current?.querySelectorAll<HTMLButtonElement>("[data-item-id]");
                   Array.from(buttons ?? []).find(button => button.dataset.itemId === row.id)?.focus({ preventScroll: true });
@@ -476,7 +497,7 @@ function EvidenceRow(props: {
   const integration = row.kind === "integration" ? parseIntegrationLabel(row.label) : null;
   if (integration) {
     return (
-      <div className="jl-vm-row-group" data-active={props.active ? "true" : "false"}>
+      <div className="jl-vm-row-group" data-group-id={row.id} data-active={String(props.active)}>
         <button
           type="button"
           className="jl-vm-row jl-vm-row-integration"

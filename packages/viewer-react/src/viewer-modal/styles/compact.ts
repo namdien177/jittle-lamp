@@ -36,6 +36,7 @@ export const compactStyles = `
 [data-compact="true"] .jl-vm-filters { padding: 6px 10px; }
 [data-compact="true"] .jl-vm-list { display: block; padding: 4px 6px; overflow-anchor: none; }
 [data-compact="true"] .jl-vm-row { width: 100%; height: 40px; min-height: 40px; max-height: 40px; margin: 0; padding: 0 8px; border-radius: 6px; border: 0; box-sizing: border-box; contain: layout style; }
+[data-compact="true"] .jl-vm-row-integration { height: auto; max-height: none; padding-block: 6px; }
 [data-compact="true"] .jl-vm-row-label { font-size:calc(12.5px * var(--jl-font-scale, 1)); }
 [data-compact="true"] .jl-vm-row[data-kind="network"] .jl-vm-row-label { font-size:calc(12px * var(--jl-font-scale, 1)); }
 [data-compact="true"] .jl-vm-row-offset { font-size:calc(11px * var(--jl-font-scale, 1)); }
@@ -72,8 +73,8 @@ export const compactStyles = `
   [data-compact="true"] .jl-vm-title-meta { display: none; }
   [data-compact="true"] .jl-vm-actions > .jl-vm-btn .jl-vm-btn-label { display: none; }
   [data-compact="true"] .jl-vm-header .jl-vm-btn, .jl-vm-more summary { min-width: 36px; min-height: 36px; }
-  [data-compact="true"] .jl-vm-tabs-row { flex-direction: row; flex-wrap: nowrap; align-items: center; }
-  [data-compact="true"] .jl-vm-search { width: 70px; min-width: 0; height: 36px; min-height: 36px; flex: 1 1 70px; }
+  [data-compact="true"] .jl-vm-tabs-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  [data-compact="true"] .jl-vm-search { min-width: 0; height: 36px; min-height: 36px; flex: 1 1 140px; }
   [data-compact="true"] .jl-vm-tabs { --jl-vm-tab-size: 32px; }
   [data-compact="true"] .jl-vm-tab { min-height: 32px; }
 }

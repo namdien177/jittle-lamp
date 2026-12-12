@@ -88,6 +88,10 @@ export const evidenceArtifacts = sqliteTable(
 	],
 );
 
+// SQLite otherwise starts with upload_status or storage_id and scans other
+// organisations' artifacts. Probe the existing evidence_id index for each matching evidence.
+export const artifactsByEvidence = sql`${evidenceArtifacts} indexed by evidence_artifacts_evidence_id_idx`;
+
 export const createEvidenceArtifactInputSchema = z.object({
 	evidenceId: z.string().uuid(),
 	kind: evidenceArtifactKindSchema,
