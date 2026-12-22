@@ -240,6 +240,34 @@ const bareArchive: SessionArchive = {
 	notes: [],
 };
 
+const withLostRequest = (
+	archive: SessionArchive,
+	sessionId: string,
+): SessionArchive => ({
+	...archive,
+	sessionId,
+	sections: {
+		...archive.sections,
+		network: [
+			...archive.sections.network,
+			{
+				id: "net-lost",
+				seq: 7,
+				at: at(29),
+				tags: [],
+				subtype: "fetch",
+				payload: {
+					kind: "network",
+					method: "GET",
+					url: "https://api.example.test/teachers",
+					request: { headers: [], cookies: [] },
+					failureText: "net::ERR_CONNECTION_RESET",
+				},
+			},
+		],
+	},
+});
+
 const createAccount = async (databaseUrl: string, name: string) => {
 	const db = createDb(databaseUrl);
 	if (!db) throw new Error("Expected database");
@@ -371,6 +399,18 @@ describe("AI evidence context", () => {
 				"missing_response_bodies",
 			]);
 			expect(uploaded.gaps.at(-1)?.message).toContain("2 of 2");
+		});
+
+		it("does not ask for the response of a request that never got one", async () => {
+			const complete = await upload(
+				withLostRequest(fullArchive, "agent-run-lost-001"),
+			);
+			expect(complete.gaps).toEqual([]);
+
+			const bare = await upload(
+				withLostRequest(bareArchive, "agent-run-lost-002"),
+			);
+			expect(bare.gaps.at(-1)?.message).toContain("2 of 2");
 		});
 	});
 

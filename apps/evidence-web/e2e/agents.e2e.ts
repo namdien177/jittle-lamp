@@ -185,6 +185,18 @@ test("an AI token made in settings works until it is revoked there", async ({ pa
   expect((await agent.request("POST", `/evidences/${recording.id}/comments`, { body: "Too late." })).status).toBe(401);
 });
 
+test("a request that never got an answer is a problem in the recording, not a gap", async ({ account, agent }) => {
+  const complete = sampleArchive({ name: "Lost connection" });
+  const [load] = complete.sections.network;
+  const { status, response, ...sent } = load!.payload;
+  const lost = { ...load!, id: "lost-request", payload: { ...sent, failureText: "net::ERR_CONNECTION_RESET" } };
+  const uploaded = await agent.upload({ ...complete, sections: { ...complete.sections, network: [...complete.sections.network, lost] } }, account.orgId);
+  expect(uploaded.gaps).toEqual([]);
+
+  const { recording } = await agent.ask("GET", `/ai/evidences/${uploaded.evidence.id}/debug`);
+  expect(recording.problems).toContainEqual(expect.objectContaining({ eventId: "lost-request", title: expect.stringContaining("ERR_CONNECTION_RESET") }));
+});
+
 test("an incomplete recording says what is missing, to its recorder and to the next reader", async ({ page, account, agent }) => {
   const complete = sampleArchive({ name: "Only a video and one request", annotations: [], notes: [] });
   const [load] = complete.sections.network;

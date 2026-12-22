@@ -37,6 +37,10 @@ type RequestBody = NetworkEntry["payload"]["request"]["body"];
 const isApiCall = (entry: NetworkEntry): boolean =>
 	entry.subtype === "xhr" || entry.subtype === "fetch";
 
+// Without a status no answer ever arrived, so there is no body to ask for.
+const wasAnswered = ({ payload }: NetworkEntry): boolean =>
+	payload.status !== undefined;
+
 const lacksResponseBody = ({ payload }: NetworkEntry): boolean => {
 	// These answers have no body to capture.
 	if (payload.status === 204 || payload.status === 304) return false;
@@ -91,12 +95,12 @@ export const findRecordingGaps = (archive: SessionArchive): RecordingGap[] => {
 	if (network.length === 0) {
 		gaps.push({ code: "no_requests", message: "No requests were recorded." });
 	}
-	const apiCalls = network.filter(isApiCall);
-	const bodiless = apiCalls.filter(lacksResponseBody);
+	const answeredCalls = network.filter(isApiCall).filter(wasAnswered);
+	const bodiless = answeredCalls.filter(lacksResponseBody);
 	if (bodiless.length > 0) {
 		gaps.push({
 			code: "missing_response_bodies",
-			message: `${bodiless.length} of ${apiCalls.length} API calls have no response body.`,
+			message: `${bodiless.length} of ${answeredCalls.length} answered API calls have no response body.`,
 		});
 	}
 	return gaps;
