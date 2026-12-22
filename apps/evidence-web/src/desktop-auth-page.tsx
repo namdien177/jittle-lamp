@@ -67,8 +67,8 @@ function DeviceAuthApprovalInner(props: { client: DeviceAuthClient }): React.JSX
   if (approval.status === "approved") {
     return (
       <StatusScreen
-        title={`${props.client === "extension" ? "Extension" : "Desktop"} sign-in approved`}
-        detail="You can return to Jittle Lamp."
+        title={props.client === "extension" ? "The extension is signed in" : "The desktop app is signed in"}
+        detail="You can close this tab and go back to it."
       />
     );
   }

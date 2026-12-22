@@ -34,22 +34,16 @@ export function PrivacyPage(): React.JSX.Element {
     <div className="min-h-screen bg-background">
       <PublicTopbar />
       <main className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
-        <p className="jl-eyebrow">
-          Jittle Lamp
-        </p>
-        <h1 className="mt-2 font-display text-4xl font-bold">
+        <h1 className="text-3xl font-semibold tracking-tight">
           Privacy Policy
         </h1>
         <p className="mt-2 text-base text-muted-foreground">
           Last updated: April 27, 2026
         </p>
-        <div className="mt-10 space-y-10">
+        <div className="mt-10 max-w-prose space-y-8">
           {SECTIONS.map((section) => (
-            <section
-              key={section.heading}
-              className="border-t border-border pt-6"
-            >
-              <h2 className="font-display text-lg font-bold">
+            <section key={section.heading}>
+              <h2 className="text-lg font-semibold">
                 {section.heading}
               </h2>
               <p className="mt-2 leading-relaxed text-muted-foreground">

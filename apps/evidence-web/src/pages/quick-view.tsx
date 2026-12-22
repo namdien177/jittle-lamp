@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FileArchive, ShieldCheck, UploadCloud } from "lucide-react";
+import { FileArchive, UploadCloud } from "lucide-react";
 
 import { createWebPlaybackAdapter, createWebStorageAdapter } from "../adapters";
 import { PublicTopbar } from "../components/public-topbar";
@@ -107,15 +107,9 @@ export function QuickViewPage(): React.JSX.Element {
       <PublicTopbar />
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-4 py-12 sm:px-6">
         <div className="mb-8 text-center">
-          <span className="jl-eyebrow text-primary">
-            Quick view
-          </span>
-          <h1 className="mt-2 font-display text-4xl font-bold">
-            Drop ZIP here
-          </h1>
-          <p className="jl-lead mx-auto mt-2 max-w-md">
-            Review a local evidence ZIP in-browser.
-            No upload, fully local.
+          <h1 className="text-3xl font-semibold tracking-tight">Open a recording from your computer</h1>
+          <p className="mx-auto mt-3 max-w-md text-base text-muted-foreground">
+            It plays in this browser. Nothing is uploaded.
           </p>
         </div>
 
@@ -131,12 +125,12 @@ export function QuickViewPage(): React.JSX.Element {
             if (e.key === "Enter" || e.key === " ") fileAdapter.openDialog();
           }}
           className={cn(
-            "group relative flex min-h-80 w-full cursor-pointer flex-col items-center justify-center gap-5 rounded-md border-2 border-dashed border-border-strong bg-card px-6 py-16 text-center transition-colors outline-none",
+            "group relative flex min-h-80 w-full cursor-pointer flex-col items-center justify-center gap-5 rounded-xl border-2 border-dashed border-border bg-card px-6 py-16 text-center transition-colors outline-none",
             "hover:border-primary hover:bg-primary/[0.05] focus-visible:border-primary",
             "data-[dragover=true]:border-primary data-[dragover=true]:bg-primary/[0.08]",
           )}
         >
-          <span className="flex size-16 items-center justify-center rounded-md bg-secondary text-primary transition-colors group-data-[dragover=true]:text-primary [&_svg]:size-7">
+          <span className="flex size-12 items-center justify-center rounded-md bg-muted text-muted-foreground transition-colors group-data-[dragover=true]:text-primary [&_svg]:size-6">
             {isLoading ? (
               <FileArchive aria-hidden className="animate-pulse" />
             ) : (
@@ -144,15 +138,15 @@ export function QuickViewPage(): React.JSX.Element {
             )}
           </span>
           <div className="space-y-1">
-            <p className="font-display text-2xl font-bold text-foreground">
+            <p className="text-lg font-medium text-foreground">
               {isLoading
-                ? "Extracting and validating…"
-                : "Drop a session ZIP here"}
+                ? "Opening the recording…"
+                : "Drop the ZIP here"}
             </p>
             <p className="text-base text-muted-foreground">
               {isLoading
                 ? "This can take a moment for large recordings."
-                : "or click to browse your files"}
+                : "or choose it from your files"}
             </p>
           </div>
           {phase.kind === "error" ? (
@@ -167,7 +161,7 @@ export function QuickViewPage(): React.JSX.Element {
                 "pointer-events-none",
               )}
             >
-              Browse file
+              Choose a file
             </span>
           ) : null}
           <input
@@ -179,26 +173,9 @@ export function QuickViewPage(): React.JSX.Element {
           />
         </div>
 
-        <div className="mt-6 grid w-full gap-2">
-          <div className="jl-row-card">
-            <ShieldCheck className="size-5 shrink-0 text-primary" aria-hidden />
-            <p className="text-base text-foreground">
-              <strong>Local only.</strong>{" "}
-              <span className="text-muted-foreground">
-                Processed in your browser, never uploaded.
-              </span>
-            </p>
-          </div>
-          <div className="jl-row-card">
-            <FileArchive className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-            <p className="text-base text-foreground">
-              <strong>Validates ZIP.</strong>{" "}
-              <span className="text-muted-foreground">
-                Needs session archive and recording files.
-              </span>
-            </p>
-          </div>
-        </div>
+        <p className="mt-4 text-center text-sm text-muted-foreground">
+          The ZIP must hold session.archive.json and the recording, as Jittle Lamp exports it.
+        </p>
       </main>
     </div>
   );

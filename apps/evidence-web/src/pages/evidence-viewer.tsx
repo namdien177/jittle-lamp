@@ -44,12 +44,10 @@ function RestrictedShareScreen({ orgName }: { orgName: string }): React.JSX.Elem
   const navigate = useNavigate();
   return (
     <StatusScreen
-      tone="error"
-      title="Evidence is restricted"
+      title="This recording is not open to you"
       detail={
         <>
-          This evidence is only available to members of <strong>{orgName}</strong>. Ask an owner to
-          invite you, then reload this page.
+          Only members of <strong className="font-medium text-foreground">{orgName}</strong> can watch it. Ask one of its owners to invite you, then reload this page.
         </>
       }
     >
@@ -158,7 +156,7 @@ function RemoteEvidenceLoader(props: {
     return (
       <StatusScreen
         loading
-        title="Loading evidence"
+        title="Opening the recording"
         detail="Fetching evidence artifacts…"
       />
     );
@@ -175,7 +173,7 @@ function RemoteEvidenceLoader(props: {
   if (query.data?.kind === "restricted") {
     return <RestrictedShareScreen orgName={query.data.orgName} />;
   }
-  if (!loaded) return <StatusScreen loading title="Loading evidence" />;
+  if (!loaded) return <StatusScreen loading title="Opening the recording" />;
 
   const currentUserId = accountQuery.data?.localUserId ?? accountQuery.data?.userId ?? null;
   const membership = accountQuery.data?.organizations.find((org) => org.id === loaded.evidence.orgId);
@@ -318,14 +316,14 @@ function RemoteEvidenceLoader(props: {
 
 export function SharedEvidencePage(): React.JSX.Element {
   const { shareToken } = useParams();
-  if (!shareToken) return <StatusScreen tone="error" title="Missing share token" />;
+  if (!shareToken) return <StatusScreen tone="error" title="This link is not complete" />;
   return <SharedEvidenceGate shareToken={shareToken} />;
 }
 
 function SharedEvidenceGate({ shareToken }: { shareToken: string }): React.JSX.Element {
   const publicLink = usePublicShareLink(shareToken);
   if (publicLink.isPending) {
-    return <StatusScreen loading title="Opening evidence" detail="Checking the share link…" />;
+    return <StatusScreen loading title="Opening the recording" detail="Checking the share link…" />;
   }
   // A public link opens with its password, without signing in.
   if (publicLink.data) {
@@ -355,13 +353,13 @@ function SharedEvidenceRedirect({ shareToken }: { shareToken: string }): React.J
   }, [navigate, query.data, startAtSeconds]);
 
   if (query.isPending) {
-    return <StatusScreen loading title="Opening evidence" detail="Checking share access..." />;
+    return <StatusScreen loading title="Opening the recording" detail="Checking share access..." />;
   }
   if (query.isError) {
     return (
       <StatusScreen
         tone="error"
-        title="Unable to open share link"
+        title="This link does not open"
         detail={query.error instanceof Error ? query.error.message : "Unknown error"}
       />
     );
@@ -370,13 +368,13 @@ function SharedEvidenceRedirect({ shareToken }: { shareToken: string }): React.J
     return <RestrictedShareScreen orgName={query.data.organization.name} />;
   }
 
-  return <StatusScreen loading title="Opening evidence" />;
+  return <StatusScreen loading title="Opening the recording" />;
 }
 
 export function CloudEvidencePage(): React.JSX.Element {
   const { evidenceId } = useParams();
   const [searchParams] = useSearchParams();
-  if (!evidenceId) return <StatusScreen tone="error" title="Missing evidence id" />;
+  if (!evidenceId) return <StatusScreen tone="error" title="This link is not complete" />;
   return (
     <RemoteEvidenceLoader
       // Each recording starts afresh: its video goes first again, and no dialog stays open.
@@ -424,12 +422,12 @@ export function EmbeddedEvidenceViewer(props: {
     }
   });
 
-  if (query.isPending) return <StatusScreen loading title="Loading evidence" detail="Fetching the run recording…" />;
+  if (query.isPending) return <StatusScreen loading title="Opening the recording" detail="Fetching the run recording…" />;
   if (query.isError) {
     return <StatusScreen tone="error" title="Unable to load evidence" detail={query.error instanceof Error ? query.error.message : "Unknown error"} />;
   }
   if (query.data?.kind === "restricted") return <RestrictedShareScreen orgName={query.data.orgName} />;
-  if (!loaded) return <StatusScreen loading title="Loading evidence" />;
+  if (!loaded) return <StatusScreen loading title="Opening the recording" />;
 
   const fetchVideoBytes = async (): Promise<Uint8Array | null> => {
     try {

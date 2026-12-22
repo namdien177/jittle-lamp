@@ -383,15 +383,6 @@
     box-shadow: var(--shadow-pop);
   }
 
-  .jl-eyebrow {
-    font-family: var(--font-display);
-    font-size: var(--text-xs);
-    font-weight: 400;
-    letter-spacing: 0.048px;
-    text-transform: uppercase;
-    color: var(--meta);
-  }
-
   .jl-lead {
     color: var(--muted-text);
     font-family: var(--font-body);

@@ -16,7 +16,6 @@ export function InviteRequiredScreen(): React.JSX.Element {
   const auth = useAuth();
   return (
     <StatusScreen
-      tone="error"
       title="You need an invitation"
       detail="Jittle Lamp is invite-only. Open the invitation link you were sent, or enter the invitation code an organisation owner gave you."
     >
