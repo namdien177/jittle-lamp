@@ -1,12 +1,13 @@
 import { and, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
 
 import { evidenceArtifacts, evidences, organizations } from "../db/schema";
+import { artifactsByEvidence } from "../db/tables/evidence-artifacts";
 import type { BackendDb } from "./user-provisioning";
 
 // Daily cap on bytes added to the JittleLamp default storage. Organisations writing to their own
 // storage are not limited. Hard-coded until limits come from config or subscription tiers.
 export const PERSONAL_DAILY_UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024;
-export const ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES = 3 * 1024 * 1024 * 1024;
+export const ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES = 8 * 1024 * 1024 * 1024;
 
 // Upload sessions that never received their blob stop counting once they expire.
 // Keep in step with UPLOAD_SESSION_TTL_MS in routes/evidence-uploads.ts.
@@ -66,8 +67,11 @@ export const getDailyUploadQuota = async (
 		.select({
 			usedBytes: sql<number>`coalesce(sum(${evidenceArtifacts.bytes}), 0)`,
 		})
-		.from(evidenceArtifacts)
-		.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+		.from(evidences)
+		.innerJoin(
+			artifactsByEvidence,
+			eq(evidences.id, evidenceArtifacts.evidenceId),
+		)
 		.where(
 			and(
 				eq(evidences.orgId, orgId),

@@ -564,6 +564,29 @@ describe("Slack evidence previews", () => {
 		expect(outsiderOrgId).not.toBe(fixture.orgId);
 	});
 
+	it("leaves a password-protected link plain, so its password is never bypassed", async () => {
+		const rawToken = `share-${crypto.randomUUID()}`;
+		await fixture.db.insert(shareLinks).values({
+			evidenceId,
+			orgId: fixture.orgId,
+			tokenHash: await hashShareToken(rawToken),
+			scopeType: "public",
+			passwordHash: await Bun.password.hash("made-up-password"),
+			expiresAt: 0,
+			createdBy: fixture.qa.userId,
+		});
+		const cards = slack.callsTo("chat.unfurl").length;
+		const panes = slack.callsTo("entity.presentDetails").length;
+		const url = `${WEB}/share/${rawToken}`;
+		await postEvent(linkShared("UQA", url));
+		await postEvent(detailsRequested("UQA", url));
+		await waitForCalls(slack, "entity.presentDetails", panes + 1);
+		expect(slack.callsTo("entity.presentDetails")[panes]?.body.error).toEqual({
+			status: "not_found",
+		});
+		expect(slack.callsTo("chat.unfurl")).toHaveLength(cards);
+	});
+
 	it("builds the details pane for the viewer who opened it", async () => {
 		const url = `${WEB}/evidence/${evidenceId}`;
 		const base = slack.callsTo("entity.presentDetails").length;

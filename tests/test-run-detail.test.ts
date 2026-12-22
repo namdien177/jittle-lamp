@@ -251,9 +251,9 @@ describe("run view strip", () => {
   });
 
   test("the meta line reads step, type, mode, duration and the error code of a failure", () => {
-    expect(stepStripMeta(steps[0]!, 4)).toBe("Step 1 of 4 · Act · replayed · 1.2 s");
-    expect(stepStripMeta(steps[3]!, 4)).toBe("Step 3 of 4 · Assert · agent · 21.0 s · ASSERTION_FAILED");
-    expect(stepStripMeta(steps[4]!, 4)).toBe("Step 4 of 4 · Act · replayed");
+    expect(stepStripMeta(steps[0]!, 4)).toBe("Step 1 of 4, Act, replayed, 1.2 s");
+    expect(stepStripMeta(steps[3]!, 4)).toBe("Step 3 of 4, Assert, agent, 21.0 s, ASSERTION_FAILED");
+    expect(stepStripMeta(steps[4]!, 4)).toBe("Step 4 of 4, Act, replayed");
     expect(stepOutcomeLine(steps[3]!)).toBe("A red banner says the contact is in use");
     expect(stepOutcomeLine(runStep({ stepId: "x", ordinal: 9, status: "failed", error: { code: "E", message: "boom" } }))).toBe("boom");
     expect(stepOutcomeLine(steps[0]!)).toBeNull();
@@ -262,10 +262,10 @@ describe("run view strip", () => {
 
   test("the step column's meta says how a step ran and what it produced; the media box takes the width at 16:9 under a cap", () => {
     expect(stepRowMeta(steps[0]!, 0)).toBe("replayed");
-    expect(stepRowMeta(steps[1]!, 2)).toBe("2 steps · agent");
-    expect(stepRowMeta(runStep({ stepId: "a", ordinal: 1, mode: "api-replayed", requests: { count: 2, mutations: 1, items: [] } }), 0)).toBe("API · 2 requests");
-    expect(stepRowMeta(runStep({ stepId: "b", ordinal: 1, mode: "api-handoff", requests: { count: 1, mutations: 0, items: [] } }), 0)).toBe("API hand-off · 1 request");
-    expect(stepRowMeta(runStep({ stepId: "c", ordinal: 1, type: "query", mode: "query", cacheDetail: "select 1\n-- 1 row · agent · DB · 4ms" } as Partial<TestRunStep> & Pick<TestRunStep, "stepId" | "ordinal">), 0)).toBe("query · 1 row");
+    expect(stepRowMeta(steps[1]!, 2)).toBe("2 steps, agent");
+    expect(stepRowMeta(runStep({ stepId: "a", ordinal: 1, mode: "api-replayed", requests: { count: 2, mutations: 1, items: [] } }), 0)).toBe("API, 2 requests");
+    expect(stepRowMeta(runStep({ stepId: "b", ordinal: 1, mode: "api-handoff", requests: { count: 1, mutations: 0, items: [] } }), 0)).toBe("API hand-off, 1 request");
+    expect(stepRowMeta(runStep({ stepId: "c", ordinal: 1, type: "query", mode: "query", cacheDetail: "select 1\n-- 1 row · agent · DB · 4ms" } as Partial<TestRunStep> & Pick<TestRunStep, "stepId" | "ordinal">), 0)).toBe("query, 1 row");
     expect(stepRowMeta(runStep({ stepId: "d", ordinal: 1, type: "query", mode: "query" }), 0)).toBe("query");
     expect(stepRowMeta(runStep({ stepId: "e", ordinal: 1, mode: null, status: "skipped" }), 0)).toBe("skipped");
     expect(stepRowMeta(runStep({ stepId: "f", ordinal: 1, mode: null, status: "pending" }), 0)).toBe("");
@@ -327,7 +327,7 @@ describe("API steps and reuse on the run page", () => {
 
   test("the request panel lists method, path, status, duration, the mutation badge and the error", () => {
     const html = renderToStaticMarkup(React.createElement(ApiRequestPanel, { step: { mode: "api-handoff", ordinal: 4 }, items: apiRequestItemsOf({ requests: { count: 2, mutations: 1, items } }) }));
-    expect(html).toContain("2 requests · API replay handed off to the UI");
+    expect(html).toContain("2 requests, API replay handed off to the UI");
     expect(html.indexOf("/api/records</span>")).toBeLessThan(html.indexOf("/api/records/abc"));
     expect(html).toContain("500");
     expect(html).toContain("40 ms");
@@ -367,6 +367,6 @@ describe("query step view", () => {
     expect(queryStepView(check)).toMatchObject({ binding: null, row: null, rowCount: 3 });
     expect(queryStepView(runStep({ stepId: "q3", ordinal: 3, type: "query", status: "blocked", mode: null }))).toEqual({ statement: "", meta: null, binding: null, row: null, rowCount: null });
     expect(queryStepView(runStep({ stepId: "a1", ordinal: 4, type: "act" }))).toBeNull();
-    expect(stepStripMeta({ ordinal: 1, type: "query", mode: "query", durationMs: 42, status: "passed", error: null }, 4)).toBe("Step 1 of 4 · Query · query · 42 ms");
+    expect(stepStripMeta({ ordinal: 1, type: "query", mode: "query", durationMs: 42, status: "passed", error: null }, 4)).toBe("Step 1 of 4, Query, query, 42 ms");
   });
 });

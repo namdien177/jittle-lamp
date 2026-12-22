@@ -48,8 +48,8 @@ export class WebReviewedSessionZipExporter implements SessionExporter<ReviewedSe
     ));
 
     return zipSync({
-      [sessionArchiveFileName]: new TextEncoder().encode(`${JSON.stringify(archive, null, 2)}\n`),
-      [findRecordingArtifact(archive)?.kind ?? recordingFileName]: Uint8Array.from(input.recordingBytes)
+      [sessionArchiveFileName]: new TextEncoder().encode(`${JSON.stringify(archive)}\n`),
+      [findRecordingArtifact(archive)?.kind ?? recordingFileName]: [input.recordingBytes, { level: 0 }]
     });
   }
 }

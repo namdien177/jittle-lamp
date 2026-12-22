@@ -126,6 +126,23 @@ describe("review E2E parity: web evidence app", () => {
 });
 
 describe("review E2E parity: native macOS recordings in the web evidence app", () => {
+  test("keeps converted MP4 bytes under the MP4 name when the original archive declares WebM", async () => {
+    const archive = makeRunnerArchive();
+    const zip = zipSync({
+      "nested/session.archive.json": strToU8(JSON.stringify(archive)),
+      "nested/recording.mp4": mp4Bytes,
+      "screenshots/step.png": new Uint8Array([1, 2, 3])
+    });
+    const loaded = await loadSessionZip(new File([zip as Uint8Array<ArrayBuffer>], "converted.zip"));
+    URL.revokeObjectURL(loaded.videoUrl);
+    const files = unzipSync(buildReviewedSessionZip({ archive: loaded.archive, mergeGroups: [], recordingBytes: loaded.recordingBytes }));
+    expect(files["recording.mp4"]).toEqual(mp4Bytes);
+    expect(files["recording.webm"]).toBeUndefined();
+    expect(JSON.parse(new TextDecoder().decode(files["session.archive.json"])).artifacts[0]).toEqual({
+      kind: "recording.mp4", relativePath: `${archive.sessionId}/recording.mp4`, mimeType: "video/mp4", bytes: mp4Bytes.byteLength
+    });
+  });
+
   test("loads an MP4 bundle and exports it back under recording.mp4", async () => {
     const zipBytes = zipSync({
       "session.archive.json": strToU8(JSON.stringify(makeDesktopRecorderArchive())),

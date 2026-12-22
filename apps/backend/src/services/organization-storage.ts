@@ -33,6 +33,7 @@ import {
 	organizationStorageTransfers,
 	users,
 } from "../db/schema";
+import { artifactsByEvidence } from "../db/tables/evidence-artifacts";
 import { createUuidV7 } from "../db/uuid";
 import { HttpError } from "../http/test-http";
 import {
@@ -40,6 +41,7 @@ import {
 	formatClerkDisplayName,
 	resolveClerkUserProfile,
 } from "./clerk-user-profile";
+import { getDailyUploadQuota } from "./daily-upload-quota";
 import { withBusyRetry } from "./db-busy";
 import { recordOrganizationActivity } from "./organization-activity";
 import {
@@ -137,6 +139,7 @@ export const createOrganizationStorageService = (input: {
 	const { db, registry, secrets } = input;
 	const now = input.now ?? Date.now;
 
+	const belongsToEvidence = eq(evidences.id, evidenceArtifacts.evidenceId);
 	const uploadedInOrg = (orgId: string) =>
 		and(
 			eq(evidences.orgId, orgId),
@@ -148,12 +151,12 @@ export const createOrganizationStorageService = (input: {
 	): Promise<Map<string | null, { bytes: number; artifactCount: number }>> => {
 		const rows = await db
 			.select({
-				storageId: evidenceArtifacts.storageId,
+				storageId: sql<string | null>`${evidenceArtifacts.storageId}`,
 				bytes: sql<number>`coalesce(sum(${evidenceArtifacts.bytes}), 0)`,
 				artifactCount: sql<number>`count(${evidenceArtifacts.id})`,
 			})
-			.from(evidenceArtifacts)
-			.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+			.from(evidences)
+			.innerJoin(artifactsByEvidence, belongsToEvidence)
 			.where(uploadedInOrg(orgId))
 			.groupBy(evidenceArtifacts.storageId);
 		return new Map(
@@ -430,8 +433,8 @@ export const createOrganizationStorageService = (input: {
 					evidenceCount: sql<number>`count(distinct case when ${evidences.deletedAt} is null then ${evidences.id} end)`,
 					binBytes: sql<number>`coalesce(sum(case when ${evidences.deletedAt} is not null then ${evidenceArtifacts.bytes} else 0 end), 0)`,
 				})
-				.from(evidenceArtifacts)
-				.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+				.from(evidences)
+				.innerJoin(artifactsByEvidence, belongsToEvidence)
 				.where(uploadedInOrg(args.orgId));
 
 			const storageUsage = await usageByStorage(args.orgId);
@@ -461,8 +464,8 @@ export const createOrganizationStorageService = (input: {
 					artifactCount: sql<number>`count(${evidenceArtifacts.id})`,
 					evidenceCount: sql<number>`count(distinct ${evidences.id})`,
 				})
-				.from(evidenceArtifacts)
-				.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+				.from(evidences)
+				.innerJoin(artifactsByEvidence, belongsToEvidence)
 				.leftJoin(users, eq(users.id, evidences.createdBy))
 				.where(uploadedInOrg(args.orgId))
 				.groupBy(evidences.createdBy, users.clerkUserId)
@@ -498,12 +501,12 @@ export const createOrganizationStorageService = (input: {
 
 			const kindRows = await db
 				.select({
-					kind: evidenceArtifacts.kind,
+					kind: sql<string>`${evidenceArtifacts.kind}`,
 					bytes: sql<number>`coalesce(sum(${evidenceArtifacts.bytes}), 0)`,
 					artifactCount: sql<number>`count(${evidenceArtifacts.id})`,
 				})
-				.from(evidenceArtifacts)
-				.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+				.from(evidences)
+				.innerJoin(artifactsByEvidence, belongsToEvidence)
 				.where(uploadedInOrg(args.orgId))
 				.groupBy(evidenceArtifacts.kind);
 			const byKind = kindRows
@@ -523,8 +526,8 @@ export const createOrganizationStorageService = (input: {
 					bytes: sql<number>`coalesce(sum(${evidenceArtifacts.bytes}), 0)`,
 					artifactCount: sql<number>`count(${evidenceArtifacts.id})`,
 				})
-				.from(evidenceArtifacts)
-				.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+				.from(evidences)
+				.innerJoin(artifactsByEvidence, belongsToEvidence)
 				.where(
 					and(
 						uploadedInOrg(args.orgId),
@@ -546,8 +549,8 @@ export const createOrganizationStorageService = (input: {
 				.select({
 					bytes: sql<number>`coalesce(sum(${evidenceArtifacts.bytes}), 0)`,
 				})
-				.from(evidenceArtifacts)
-				.innerJoin(evidences, eq(evidences.id, evidenceArtifacts.evidenceId))
+				.from(evidences)
+				.innerJoin(artifactsByEvidence, belongsToEvidence)
 				.where(
 					and(
 						uploadedInOrg(args.orgId),
@@ -621,19 +624,21 @@ export const createOrganizationStorageService = (input: {
 			orgId: string;
 			canManage: boolean;
 		}): Promise<OrganizationStorageOverview> => {
-			const [settings, usage, storageRows, transfers] = await Promise.all([
-				getSettings(args.orgId),
-				usageByStorage(args.orgId),
-				db.query.organizationStorages.findMany({
-					where: eq(organizationStorages.orgId, args.orgId),
-					orderBy: organizationStorages.createdAt,
-				}),
-				db.query.organizationStorageTransfers.findMany({
-					where: eq(organizationStorageTransfers.orgId, args.orgId),
-					orderBy: desc(organizationStorageTransfers.createdAt),
-					limit: 6,
-				}),
-			]);
+			const [settings, usage, quota, storageRows, transfers] =
+				await Promise.all([
+					getSettings(args.orgId),
+					usageByStorage(args.orgId),
+					getDailyUploadQuota(db, args.orgId, now()),
+					db.query.organizationStorages.findMany({
+						where: eq(organizationStorages.orgId, args.orgId),
+						orderBy: organizationStorages.createdAt,
+					}),
+					db.query.organizationStorageTransfers.findMany({
+						where: eq(organizationStorageTransfers.orgId, args.orgId),
+						orderBy: desc(organizationStorageTransfers.createdAt),
+						limit: 6,
+					}),
+				]);
 			const active = transfers.find((transfer) =>
 				(ACTIVE_TRANSFER_STATUSES as readonly string[]).includes(
 					transfer.status,
@@ -646,6 +651,11 @@ export const createOrganizationStorageService = (input: {
 				defaultStorageUsage: usage.get(null) ?? {
 					bytes: 0,
 					artifactCount: 0,
+				},
+				dailyUploadQuota: {
+					usedBytes: quota.usedBytes,
+					limitBytes: quota.limitBytes,
+					resetsAt: quota.resetsAt,
 				},
 				// Removed storages stay listed while artifacts still point at them.
 				storages: storageRows

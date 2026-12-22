@@ -15,8 +15,7 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 
 async function loadSlackPlayer(token: string, signal: AbortSignal) {
   const playback = await api.loadSlackPlayerPlayback(token, signal);
-  const loaded = await loadPlaybackSession(playback, signal);
-  return { ...loaded, evidence: playback.evidence };
+  return loadPlaybackSession({ playback, shareSlug: null, orgId: playback.evidence.orgId, signal });
 }
 type SlackPlayerData = Awaited<ReturnType<typeof loadSlackPlayer>>;
 
@@ -54,9 +53,6 @@ function SlackPlayer(props: { token: string }): React.JSX.Element {
       loadedMergeGroups={loaded.session.mergeGroups}
       videoSrc={loaded.session.videoUrl}
       recordingBytesInitial={loaded.session.recordingBytes}
-      source="share"
-      isOwner={false}
-      shareLinkUrl={null}
       fetchVideoBytes={() => fetchRecordingBytes(loaded)}
       onVideoError={() => undefined}
       // Slack owns the pane; there is nothing to close inside it.

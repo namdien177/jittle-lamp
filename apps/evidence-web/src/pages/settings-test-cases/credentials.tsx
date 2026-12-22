@@ -56,7 +56,7 @@ export function SettingsTestCredentialsPage(): React.JSX.Element {
   const list = (credentials.data ?? []).filter((credential) => credential.kind !== "model_key");
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Credentials"
@@ -248,7 +248,7 @@ function CredentialDialog(props: { credential: TestCredential | null; environmen
   return (
     <SimpleDialog
       title={source ? (props.readOnly ? source.profile : `Edit ${source.profile}`) : "New credential"}
-      description={source ? `Key version ${source.keyVersion} · last used ${source.lastUsedAt ? formatRelativeTime(source.lastUsedAt) : "never"}` : "Secret values are encrypted on the server and never shown again."}
+      description={source ? `Key version ${source.keyVersion}, last used ${source.lastUsedAt ? formatRelativeTime(source.lastUsedAt) : "never"}` : "Secret values are encrypted on the server and never shown again."}
       onClose={props.onClose}
       size="lg"
       footer={
@@ -382,13 +382,13 @@ function CredentialDialog(props: { credential: TestCredential | null; environmen
           {kind === "login" ? (
             <Field label="Field used to sign in" error={submitted ? loginError ?? undefined : undefined}>
               <SimpleSelect ariaLabel="Field used to sign in" value={loginField} onValueChange={setLoginField} disabled={props.readOnly}
-                options={[{ label: loginField === "__auto__" && loginSelection.field ? `Automatic · ${loginSelection.field}` : "Automatic", value: "__auto__" }, ...Object.keys(fieldResult.record).sort().map((name) => ({ label: name, value: name }))]} />
+                options={[{ label: loginField === "__auto__" && loginSelection.field ? `Automatic (${loginSelection.field})` : "Automatic", value: "__auto__" }, ...Object.keys(fieldResult.record).sort().map((name) => ({ label: name, value: name }))]} />
               <p className="text-sm text-muted-foreground">Uses username or the only public field automatically. With several other fields, choose the one used to sign in.</p>
             </Field>
           ) : null}
 
           <div className="grid gap-2">
-            <span className="font-medium text-muted-foreground">{kind === "postgres" ? "Password · write-only" : "Secret fields · write-only"}</span>
+            <span className="font-medium text-muted-foreground">{kind === "postgres" ? "Password (write-only)" : "Secret fields (write-only)"}</span>
             {submitted && passwordMissing ? <p className="text-sm text-destructive">A password is needed to connect.</p> : null}
             {postgresSecrets.map((row, index) => (
               <div key={index} className={cn("grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_2.25rem] items-center gap-2", row.remove && "opacity-60")}>
@@ -407,7 +407,7 @@ function CredentialDialog(props: { credential: TestCredential | null; environmen
                     label={row.stored ? `Replace ${row.name}` : `Value of secret field ${row.name || index + 1}`}
                     value={row.value}
                     disabled={row.remove}
-                    placeholder={row.stored ? (row.remove ? "will be removed" : `${MASK} stored · type to replace`) : "value"}
+                    placeholder={row.stored ? (row.remove ? "will be removed" : `${MASK} stored, type to replace`) : "value"}
                     onChange={(value) => updateSecret(index, { value })}
                   />
                 )}

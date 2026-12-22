@@ -121,9 +121,13 @@ jobs:
 
   build-desktop:
     needs: validate-tag
-    # Native Rust/GPUI app for Apple silicon; it targets macOS 15, so build with the macOS 15 SDK.
+    # Native Rust/GPUI app for Apple silicon. It runs on macOS 15 (bundle.sh sets
+    # MACOSX_DEPLOYMENT_TARGET=15.0), but screencapturekit's Metal bridge uses macOS 26 APIs behind
+    # availability checks, so it must compile with the macOS 26 SDK. The runner's default is Xcode 16.4.
     runs-on: macos-15
     environment: production
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
     steps:
       - name: Check out repository

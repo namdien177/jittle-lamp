@@ -390,12 +390,12 @@ export async function executeClaimedRun(input: {
       try {
         const bundle = writeEvidenceBundle(result);
         const files: Record<string, Uint8Array> = {
-          "session.archive.json": new Uint8Array(readFileSync(bundle.archivePath)),
-          "recording.webm": new Uint8Array(readFileSync(bundle.recordingPath)),
-          "run-report.json": new Uint8Array(readFileSync(bundle.reportPath))
+          "session.archive.json": readFileSync(bundle.archivePath),
+          "recording.webm": readFileSync(bundle.recordingPath),
+          "run-report.json": readFileSync(bundle.reportPath)
         };
         for (const step of bundle.report.steps) {
-          if (step.screenshot && existsSync(step.screenshot)) files[`screenshots/${step.stepId}.png`] = new Uint8Array(readFileSync(step.screenshot));
+          if (step.screenshot && existsSync(step.screenshot)) files[`screenshots/${step.stepId}.png`] = readFileSync(step.screenshot);
         }
         const zip = zipSync(files, { level: 6 });
         evidenceId = await withRetry("evidence upload", () => client.uploadEvidence(claimed.runId, claimed.runToken, zip), log, 4);

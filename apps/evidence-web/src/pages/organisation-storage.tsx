@@ -25,6 +25,7 @@ import { useAccountProfile } from "../queries";
 import { storageApi, storageKeys, useStorageImpact, useStorageMutation, useStorageOverview, useStorageUsage } from "../storage-api";
 import {
   corsRuleFor,
+  dailyUploadMeter,
   formatBytes,
   formatShare,
   kindShareRows,
@@ -33,6 +34,7 @@ import {
   storagePeriods,
   storageShareRows,
   usageBars,
+  type DailyUploadMeter,
   type StoragePeriodId,
   type StorageShareRow
 } from "../storage-report";
@@ -73,7 +75,7 @@ function ShareList(props: { rows: StorageShareRow[]; label: string; empty: strin
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
                   <div className={cn("h-full rounded-full", row.muted ? "bg-muted-foreground/40" : "bg-primary")} style={{ width: `${Math.max(row.share * 100, row.bytes > 0 ? 1.5 : 0)}%` }} />
                 </div>
-                <p className="text-xs text-muted-foreground">{formatShare(row.share)} · {row.detail}</p>
+                <p className="text-xs text-muted-foreground">{formatShare(row.share)}, {row.detail}</p>
               </li>
             ))}
           </ul>
@@ -155,6 +157,88 @@ function UsageChart(props: { report: NonNullable<ReturnType<typeof useStorageUsa
   );
 }
 
+const meterFillClass: Record<DailyUploadMeter["tone"], string> = {
+  normal: "bg-primary",
+  warning: "bg-warning",
+  reached: "bg-destructive"
+};
+
+const meterStatusClass: Record<DailyUploadMeter["tone"], string> = {
+  normal: "text-muted-foreground",
+  warning: "text-warning",
+  reached: "text-destructive"
+};
+
+function formatResetTime(epochMs: number): string {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(epochMs);
+}
+
+function meterStatus(meter: DailyUploadMeter): string {
+  // Nothing left: say so instead of "0 B left".
+  if (meter.tone === "reached") return "Limit reached";
+  return `${meter.leftLabel} left`;
+}
+
+function meterNote(meter: DailyUploadMeter, resetTime: string): string {
+  // Uploads are refused: say when they work again.
+  if (meter.tone === "reached") return `New uploads to JittleLamp storage are refused until ${resetTime}. Your own storages have no daily limit.`;
+  return "Only uploads to JittleLamp storage count. Your own storages have no daily limit.";
+}
+
+function meterFillPercent(ratio: number): number {
+  // Nothing uploaded: an empty track.
+  if (ratio === 0) return 0;
+  // Keep a sliver visible for a few bytes against gigabytes.
+  return Math.max(ratio * 100, 1);
+}
+
+// Uploads to the JittleLamp storage since 00:00 UTC against the organisation's daily limit.
+function DailyUploadQuotaMeter(props: { quota: OrganizationStorageOverview["dailyUploadQuota"] }): React.JSX.Element {
+  const meter = dailyUploadMeter(props.quota);
+  const resetTime = formatResetTime(props.quota.resetsAt);
+  const fillPercent = meterFillPercent(meter.ratio);
+  return (
+    <section aria-labelledby="daily-upload-quota" className="grid gap-2 rounded-lg border border-border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id="daily-upload-quota" className="text-sm font-normal text-muted-foreground">
+          Daily upload limit
+        </h3>
+        <p className="text-xs tabular-nums text-muted-foreground">Resets at {resetTime}</p>
+      </div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-xl font-semibold tabular-nums">
+          <span className={cn(meter.tone === "reached" && "text-destructive")}>{meter.usedLabel}</span>
+          <span className="ml-1.5 text-base font-medium text-muted-foreground">of {meter.limitLabel}</span>
+        </p>
+        <p className={cn("text-sm font-medium tabular-nums", meterStatusClass[meter.tone])}>{meterStatus(meter)}</p>
+      </div>
+      <div
+        role="meter"
+        aria-labelledby="daily-upload-quota"
+        aria-valuemin={0}
+        aria-valuemax={props.quota.limitBytes}
+        aria-valuenow={Math.min(props.quota.usedBytes, props.quota.limitBytes)}
+        aria-valuetext={`${meter.usedLabel} of ${meter.limitLabel} used`}
+        className="h-2 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full transition-[width,background-color] duration-300 ease-(--ease-out) motion-reduce:transition-none", meterFillClass[meter.tone])}
+          style={{ width: `${fillPercent}%` }}
+        />
+      </div>
+      <p className="text-sm text-muted-foreground">{meterNote(meter, resetTime)}</p>
+    </section>
+  );
+}
+
+function DailyUploadQuotaSection(props: { overview: ReturnType<typeof useStorageOverview> }): React.JSX.Element | null {
+  // Same height as the meter, so the statistics below do not jump when it loads.
+  if (props.overview.isPending) return <Skeleton className="h-32" />;
+  // The overview error is shown with the storage configuration below.
+  if (!props.overview.data) return null;
+  return <DailyUploadQuotaMeter quota={props.overview.data.dailyUploadQuota} />;
+}
+
 export function OrgStorageTab(): React.JSX.Element {
   const { orgId } = useOutletContext<OrgOutletContext>();
   const [periodId, setPeriodId] = useState<StoragePeriodId>("30d");
@@ -177,13 +261,13 @@ export function OrgStorageTab(): React.JSX.Element {
   }, [activeTransferId, orgId, queryClient]);
 
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold">Storage</h2>
-          <p className="text-sm text-muted-foreground">Space used by this organisation's evidence, by member, storage and file type.</p>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      <div className="-mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold tracking-normal">Storage</h2>
+          <p className="text-sm text-muted-foreground">How much space this organisation's recordings take.</p>
         </div>
-        <div role="radiogroup" aria-label="Period" className="flex overflow-hidden rounded-md border border-border bg-card">
+        <div role="radiogroup" aria-label="Period" className="flex rounded-md bg-muted p-0.5">
           {storagePeriods.map((period) => (
             <button
               key={period.id}
@@ -191,7 +275,7 @@ export function OrgStorageTab(): React.JSX.Element {
               role="radio"
               aria-checked={periodId === period.id}
               onClick={() => setPeriodId(period.id)}
-              className={cn("px-3.5 py-1.5 text-sm font-semibold", pressable, periodId === period.id ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted")}
+              className={cn("rounded-[5px] px-3 py-1 text-sm font-medium", pressable, periodId === period.id ? "bg-background text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground")}
             >
               {period.label}
             </button>
@@ -199,14 +283,16 @@ export function OrgStorageTab(): React.JSX.Element {
         </div>
       </div>
 
+      <DailyUploadQuotaSection overview={overview} />
+
       <ErrorNote error={usage.error} />
       {usage.isPending ? (
         <Skeleton className="h-80" />
       ) : report ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="-mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatTile label="Stored" value={formatBytes(report.totals.bytes)} detail="across all storages" />
-            <StatTile label="Evidence" value={report.totals.evidenceCount.toLocaleString()} />
+            <StatTile label="Recordings" value={report.totals.evidenceCount.toLocaleString()} />
             <StatTile label="Files" value={report.totals.artifactCount.toLocaleString()} />
             <StatTile label="In the bin" value={formatBytes(report.totals.binBytes)} detail="freed when the bin is purged" />
           </div>
@@ -215,14 +301,14 @@ export function OrgStorageTab(): React.JSX.Element {
             <UsageChart report={report} />
           </AdminCard>
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <AdminCard title="By member" description="Who created the evidence">
+          <div className="grid gap-x-4 gap-y-10 md:grid-cols-2 xl:grid-cols-3">
+            <AdminCard title="By member" description="Who made the recordings">
               <ShareList rows={memberShareRows(report, profile.data?.localUserId ?? null)} label="Storage by member" empty="No evidence yet." searchable />
             </AdminCard>
             <AdminCard title="By storage" description="Where the files are kept">
               <ShareList rows={storageShareRows(report)} label="Storage by location" empty="No evidence yet." />
             </AdminCard>
-            <AdminCard title="By file type">
+            <AdminCard title="By file type" description="What the files are">
               <ShareList rows={kindShareRows(report)} label="Storage by file type" empty="No evidence yet." />
             </AdminCard>
           </div>
@@ -255,9 +341,9 @@ function StorageConfiguration(props: { orgId: string; overview: OrganizationStor
   ];
 
   return (
-    <section className="grid gap-4" aria-labelledby="storage-configuration">
-      <div>
-        <h2 id="storage-configuration" className="font-display text-lg font-bold">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-10" aria-labelledby="storage-configuration">
+      <div className="-mb-6 space-y-1 border-t border-border pt-8">
+        <h2 id="storage-configuration" className="text-base font-semibold tracking-normal">
           Storage configuration
         </h2>
         <p className="text-sm text-muted-foreground">Keep evidence in your own S3-compatible bucket next to, or instead of, JittleLamp storage.</p>
@@ -335,7 +421,7 @@ function StorageConfiguration(props: { orgId: string; overview: OrganizationStor
                   </TableCell>
                   <TableCell>
                     <span className="font-mono text-xs">{storage.keyPrefix ? `${storage.bucket}/${storage.keyPrefix}` : storage.bucket}</span>
-                    <span className="block text-xs text-muted-foreground">{storage.endpoint ?? `AWS S3 · ${storage.region}`}</span>
+                    <span className="block text-xs text-muted-foreground">{storage.endpoint ?? `AWS S3, ${storage.region}`}</span>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatBytes(storage.usage.bytes)}
@@ -409,7 +495,7 @@ function TransferProgress(props: { transfer: StorageTransfer; overview: Organiza
           {storageName(props.overview, transfer.sourceStorageId)} → {storageName(props.overview, transfer.targetStorageId)}
         </span>
         <span className="tabular-nums text-muted-foreground">
-          {formatBytes(transfer.bytesDone)} of {formatBytes(transfer.bytesTotal)} · {transfer.artifactsDone.toLocaleString()} of {transfer.artifactsTotal.toLocaleString()} files
+          {formatBytes(transfer.bytesDone)} of {formatBytes(transfer.bytesTotal)}, {transfer.artifactsDone.toLocaleString()} of {transfer.artifactsTotal.toLocaleString()} files
         </span>
       </div>
       <div

@@ -192,7 +192,7 @@ export function registerJittleLampTools(
 		"get_evidence_debug",
 		{
 			description:
-				"Get evidence debug context, artifact roles, and optional read URLs. Inspect the session_archive first for recorded actions, console output, network requests, and lifecycle events. Metadata alone does not prove a root cause.",
+				"Start here to understand a recording. Returns its problems with times, steps, notes, what it does not contain (gaps), comments, tags, and optional artifact read URLs. access.canAnnotate says whether this token can place markers, notes and labels.",
 			inputSchema: z.strictObject({
 				evidenceId,
 				orgId,
@@ -202,6 +202,58 @@ export function registerJittleLampTools(
 		},
 		({ evidenceId, ...query }) =>
 			request("GET", `/ai/evidences/${evidenceId}/debug`, { query }),
+	);
+	server.registerTool(
+		"find_evidence_events",
+		{
+			description:
+				"Find recorded actions, requests, and console output in time order. Combine filters: problems only, one section, one step, text in URLs, headers or bodies, or a stretch of the recording. Returns short rows; open one with get_evidence_event. Follow nextOffset for more.",
+			inputSchema: z.strictObject({
+				evidenceId,
+				orgId,
+				problems: z
+					.boolean()
+					.optional()
+					.describe("Only failed requests, page errors and console errors."),
+				section: z.enum(["actions", "network", "console"]).optional(),
+				stepId: z.string().min(1).max(200).optional(),
+				q: z
+					.string()
+					.max(500)
+					.optional()
+					.describe(
+						"Text in labels, URLs, headers, and request and response bodies.",
+					),
+				fromMs: z.number().optional(),
+				toMs: z.number().optional(),
+				offset: z.number().int().min(0).optional(),
+				limit: z.number().int().min(1).max(200).optional(),
+			}),
+			annotations: readAnnotations,
+		},
+		({ evidenceId, ...query }) =>
+			request("GET", `/ai/evidences/${evidenceId}/events`, { query }),
+	);
+	server.registerTool(
+		"get_evidence_event",
+		{
+			description:
+				"Open one recorded event in full: request and response headers and bodies, the clicked element, or the whole log message. Take eventId from find_evidence_events or from the problems in get_evidence_debug.",
+			inputSchema: z.strictObject({
+				evidenceId,
+				orgId,
+				eventId: z
+					.string()
+					.min(1)
+					.max(300)
+					.regex(/^[A-Za-z0-9_:.-]+$/, "Use an event ID, not a URL or path."),
+			}),
+			annotations: readAnnotations,
+		},
+		({ evidenceId, eventId, orgId }) =>
+			request("GET", `/ai/evidences/${evidenceId}/events/${eventId}`, {
+				query: { orgId },
+			}),
 	);
 	server.registerTool(
 		"rename_evidence",
@@ -270,7 +322,7 @@ export function registerJittleLampTools(
 		"list_evidence_comments",
 		{
 			description:
-				"Read comments on evidence in creation order, with author labels and timestamps.",
+				"Read comments on evidence in creation order, with author labels and timestamps. A comment that opens with a time such as 0:26 is a marker on the video.",
 			inputSchema: evidenceInput,
 			annotations: readAnnotations,
 		},
@@ -281,7 +333,7 @@ export function registerJittleLampTools(
 		"create_evidence_comment",
 		{
 			description:
-				"Post a comment on evidence as the token owner. Requires evidence comment permission. Repeating this tool posts another comment.",
+				"Place a marker or a note on evidence as the token owner. Open the text with a time, such as \"0:26 Save returns 500\", to pin a marker on the timeline; leave the time out for a note about the whole recording. Requires evidence comment permission. Read the existing comments first: comments cannot be edited or deleted, and repeating this tool posts another one.",
 			inputSchema: z.strictObject({
 				evidenceId,
 				orgId,
@@ -309,7 +361,7 @@ export function registerJittleLampTools(
 		"set_evidence_tags",
 		{
 			description:
-				"Replace the evidence's assigned tags with up to 20 existing tag IDs. An empty list removes all assignments. Any member who can view the evidence can tag it.",
+				"Label evidence: replace its assigned tags with up to 20 existing tag IDs. Include the IDs already assigned to keep them; an empty list removes all assignments. Any member who can view the evidence can tag it.",
 			inputSchema: z.strictObject({
 				evidenceId,
 				tagIds: z.array(identifier).max(20),

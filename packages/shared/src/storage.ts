@@ -122,6 +122,13 @@ export const organizationStorageOverviewSchema = z.object({
 	secretsAvailable: z.boolean(),
 	settings: storageSettingsSchema,
 	defaultStorageUsage: usageSliceSchema,
+	// Bytes uploaded to the JittleLamp storage since 00:00 UTC against the daily limit. Uploads to
+	// the organisation's own storages do not count.
+	dailyUploadQuota: z.object({
+		usedBytes: z.number().int().nonnegative(),
+		limitBytes: z.number().int().positive(),
+		resetsAt: z.number().int(),
+	}),
 	storages: z.array(organizationStorageSchema),
 	activeTransfer: storageTransferSchema.nullable(),
 	recentTransfers: z.array(storageTransferSchema),

@@ -17,7 +17,7 @@ import type { ClerkAuthPlugin } from "../plugins/clerk-auth";
 import type { ArchiveCompactor } from "../services/archive-compaction";
 import {
 	createEvidencePlayback,
-	loadPlaybackEvidence,
+	findPlayableEvidence,
 } from "../services/evidence-playback";
 import { createEvidencePolicy } from "../services/evidence-policy";
 import {
@@ -676,30 +676,23 @@ const loadSlackPlayback = async (
 	});
 	// Their role or membership changed since the pane was opened.
 	if (!canPlay) throw playerUnavailable();
-	const evidence = await loadPlaybackEvidence(db, {
+	const evidence = await findPlayableEvidence(db, {
 		evidenceId: viewer.evidenceId,
-		orgId: owner.orgId,
+		organizationId: owner.orgId,
 	});
 	// Deleted between the two reads.
 	if (!evidence) {
 		throw new HttpError(404, "EVIDENCE_NOT_FOUND", "Evidence not found");
 	}
-	const playback = await createEvidencePlayback(ctx, evidence);
-	// The recording or its archive is still uploading.
-	if (playback.status === "not_ready") {
-		throw new HttpError(
-			409,
-			"EVIDENCE_NOT_READY",
-			"The recording is still uploading. Try again shortly.",
-		);
-	}
-	// The storage holding the recording cannot sign read links.
-	if (playback.status === "storage_unavailable") {
-		throw new HttpError(
-			503,
-			"ARTIFACT_STORAGE_NOT_CONFIGURED",
-			"S3 artifact storage is not configured",
-		);
+	const playback = await createEvidencePlayback({
+		evidence,
+		tags: evidence.tags.map((assignment) => assignment.tag),
+		storageRegistry: ctx.storageRegistry,
+		archiveCompactor: ctx.archiveCompactor,
+	});
+	// Still uploading, or its storage cannot sign read links.
+	if (!playback.ok) {
+		throw new HttpError(playback.status, playback.code, playback.message);
 	}
 	await recordOrganizationActivity(db, {
 		organizationId: owner.orgId,
@@ -708,7 +701,7 @@ const loadSlackPlayback = async (
 		entity: evidenceActivityEntity(evidence.id),
 		message: "Created evidence playback links for the Slack player",
 		metadata: {
-			artifactIds: [playback.videoArtifactId, playback.archiveArtifactId],
+			artifactIds: playback.artifactIds,
 			slackTeamId: viewer.teamId,
 		},
 		ipAddress: getRequestIpAddress(ctx.request),

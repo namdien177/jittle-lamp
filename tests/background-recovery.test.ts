@@ -163,6 +163,24 @@ describe("background recovery", () => {
     expect(lastLifecycleDetail(activeDraft)).toContain("Active-tab actions and network capture");
   });
 
+  test("records the shared desktop surface in the start detail", async () => {
+    chromeHarness.setTab({
+      id: 7,
+      status: "complete",
+      title: "Example",
+      url: "https://example.com/start"
+    });
+    chromeHarness.setOffscreenStartResponse({ ok: true, displaySurface: "window" });
+
+    await chromeHarness.dispatchRuntimeMessage({
+      type: "jl/popup-start-recording",
+      captureTarget: "desktop"
+    });
+    const activeDraft = await backgroundTest.readDraft();
+
+    expect(lastLifecycleDetail(activeDraft)).toContain("Shared surface: window.");
+  });
+
   test("aborts active recordings without exporting artifacts", async () => {
     const draft = createRecordingDraft();
     await backgroundTest.saveDraft(draft);
@@ -531,6 +549,20 @@ describe("background recovery", () => {
     expect(result.responded).toBeTrue();
     expect(chromeHarness.debuggerAttachTabs).toContain(7);
     expect(chromeHarness.getAlarmInfo(backgroundTest.maxRecordingDurationAlarmName)).toBeDefined();
+  });
+
+  test("ends a recording with no video without exporting or offering retry", async () => {
+    chromeHarness.setOffscreenRecorderStopResponse({ ok: true, recordingBytes: 0 });
+    await backgroundTest.saveDraft(createRecordingDraft());
+
+    await chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-stop-recording" });
+    const ended = await backgroundTest.readDraft();
+
+    expect(
+      chromeHarness.runtimeMessages.some((message) => hasMessageType(message, "jl/offscreen-stop-and-export"))
+    ).toBeFalse();
+    expect(ended?.phase).toBe("ready");
+    expect(lastLifecycleDetail(ended)).toContain("No video was captured, so the recording was not uploaded.");
   });
 
   test("retains upload failure details across reads and refuses to replace the session", async () => {
@@ -1406,6 +1438,10 @@ function createChromeHarness() {
     recordingBytes: 128,
     eventBytes: 64
   };
+  let offscreenRecorderStopResponse: unknown = {
+    ok: true,
+    recordingBytes: 128
+  };
 
   const debuggerApi = {
     onEvent: {
@@ -1462,6 +1498,10 @@ function createChromeHarness() {
 
         if (hasMessageType(message, "jl/offscreen-start-recording")) {
           return offscreenStartResponse;
+        }
+
+        if (hasMessageType(message, "jl/offscreen-stop-recording")) {
+          return offscreenRecorderStopResponse;
         }
 
         return { ok: true };
@@ -1736,6 +1776,9 @@ function createChromeHarness() {
     setOffscreenStopResponse(response: unknown): void {
       offscreenStopResponse = response;
     },
+    setOffscreenRecorderStopResponse(response: unknown): void {
+      offscreenRecorderStopResponse = response;
+    },
     queueFetchResponse(url: string, response: unknown): void {
       const queuedResponses = fetchResponses.get(url) ?? [];
       queuedResponses.push(response);
@@ -1770,6 +1813,10 @@ function createChromeHarness() {
         destination: "downloads",
         recordingBytes: 128,
         eventBytes: 64
+      };
+      offscreenRecorderStopResponse = {
+        ok: true,
+        recordingBytes: 128
       };
       (chrome as { debugger?: typeof debuggerApi }).debugger = debuggerApi;
 

@@ -103,6 +103,7 @@ function bootContentBridge(): void {
 
       case "jl/content-widget-ping":
         if (floatingWidget && !floatingWidget.isMounted()) {
+          floatingWidget.hide();
           floatingWidget = null;
         }
         return;
@@ -436,6 +437,13 @@ class FloatingWidgetController {
   private localRecordingOperation: RecordingOperation | null = null;
   private transientError: string | undefined;
   private captureTarget: CaptureTarget = "tab";
+  private readonly keepInView = (): void => {
+    // The default position stays centered through CSS until the user moves the recorder.
+    if (this.host.style.bottom !== "auto" || this.host.hidden) return;
+    const rect = this.host.getBoundingClientRect();
+    this.moveTo(rect.left, rect.top);
+  };
+  private readonly sizeObserver = new ResizeObserver(this.keepInView);
 
   constructor() {
     document.getElementById(floatingWidgetHostId)?.remove();
@@ -498,6 +506,7 @@ class FloatingWidgetController {
 
   show(initialState?: PopupState): void {
     if (!this.isMounted()) {
+      this.hide();
       floatingWidget = new FloatingWidgetController();
       floatingWidget.show(initialState);
       return;
@@ -506,6 +515,8 @@ class FloatingWidgetController {
     if (initialState) this.render(initialState);
     void this.refresh();
     if (this.refreshTimer === null) {
+      this.sizeObserver.observe(this.host);
+      window.addEventListener("resize", this.keepInView);
       this.refreshTimer = window.setInterval(() => void this.refresh(), floatingWidgetRefreshMs);
     }
   }
@@ -521,11 +532,18 @@ class FloatingWidgetController {
 
   hide(): void {
     this.host.hidden = true;
+    this.sizeObserver.disconnect();
+    window.removeEventListener("resize", this.keepInView);
     if (this.refreshTimer !== null) window.clearInterval(this.refreshTimer);
     this.refreshTimer = null;
   }
 
   async refresh(): Promise<void> {
+    // A page can remove the host when replacing its document.
+    if (!this.isMounted()) {
+      this.hide();
+      return;
+    }
     if (this.refreshInFlight || this.actionInFlight) return;
     this.refreshInFlight = true;
     const revision = ++this.requestRevision;
@@ -719,6 +737,7 @@ function toggleFloatingWidget(initialState?: PopupState): void {
 
 function ensureFloatingWidget(): FloatingWidgetController {
   if (!floatingWidget || !floatingWidget.isMounted()) {
+    floatingWidget?.hide();
     floatingWidget = new FloatingWidgetController();
   }
 
@@ -883,7 +902,7 @@ function isFloatingWidgetIconName(value: unknown): value is FloatingWidgetIconNa
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard?.writeText(text);
+    await navigator.clipboard.writeText(text);
     return true;
   } catch {
     const input = document.createElement("textarea");
@@ -943,7 +962,7 @@ function floatingWidgetTemplate(): string {
         border-radius: 50%; background: #a6ecc0; vertical-align: 1px;
         animation: jl-recording-beacon 2s ease-out infinite;
       }
-      .jl-bar { display: flex; align-items: center; gap: 4px; height: 34px; }
+      .jl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 34px; }
       button {
         display: inline-flex; align-items: center; justify-content: center; gap: 5px;
         flex: 0 0 auto; height: 32px; padding: 0 9px; border: 1px solid transparent;

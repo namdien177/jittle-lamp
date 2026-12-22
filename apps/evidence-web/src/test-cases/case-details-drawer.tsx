@@ -178,7 +178,7 @@ function Needs(props: { detail: TestCaseDetail; environmentName: string | null }
             {entry.kind === "credential" ? "🔒 " : "{"}
             {entry.name}
             {entry.kind === "credential" ? "" : "}"}
-            {unresolved.has(entry.name) ? " · missing" : ""}
+            {unresolved.has(entry.name) ? ", missing" : ""}
           </span>
         </Hint>
       ))}
@@ -200,9 +200,9 @@ function Stats(props: { detail: TestCaseDetail }): React.JSX.Element {
       </div>
       <p className="text-xs text-muted-foreground">
         {stats.cachedSteps} cached step{stats.cachedSteps === 1 ? "" : "s"}
-        {stats.staleSteps > 0 ? <span className="text-warning"> · {stats.staleSteps} stale</span> : null}
-        {stats.derivedCases > 0 ? ` · ${stats.derivedCases} derived case${stats.derivedCases === 1 ? "" : "s"}` : ""}
-        {` · source: ${props.detail.source}`}
+        {stats.staleSteps > 0 ? <span className="text-warning">, {stats.staleSteps} stale</span> : null}
+        {stats.derivedCases > 0 ? `, ${stats.derivedCases} derived case${stats.derivedCases === 1 ? "" : "s"}` : ""}
+        {`, source: ${props.detail.source}`}
       </p>
     </div>
   );

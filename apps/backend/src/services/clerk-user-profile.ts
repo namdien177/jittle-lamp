@@ -23,6 +23,8 @@ export type ClerkUserProfile = {
 	lastName: string | null;
 	username: string | null;
 	email: string | null;
+	/** Whether Clerk has verified `email`; only a verified email may claim an invitation. */
+	emailVerified: boolean;
 	imageUrl: string | null;
 };
 
@@ -61,6 +63,7 @@ export const fallbackClerkUserProfile = (
 	lastName: null,
 	username: null,
 	email: null,
+	emailVerified: false,
 	imageUrl: null,
 });
 
@@ -80,17 +83,28 @@ export const resolveClerkUserProfile = async (
 	const clerkClient = getClerkClient(runtime.clerkSecretKey);
 	const user = await clerkClient.users.getUser(clerkUserId);
 	const primaryEmail =
-		user.emailAddresses.find((email) => email.id === user.primaryEmailAddressId)
-			?.emailAddress ??
-		user.emailAddresses[0]?.emailAddress ??
-		null;
+		user.emailAddresses.find(
+			(email) => email.id === user.primaryEmailAddressId,
+		) ?? user.emailAddresses[0];
 
 	return {
 		id: user.id,
 		firstName: nonEmptyStringOrNull(user.firstName),
 		lastName: nonEmptyStringOrNull(user.lastName),
 		username: nonEmptyStringOrNull(user.username),
-		email: primaryEmail,
+		email: primaryEmail?.emailAddress ?? null,
+		emailVerified: primaryEmail?.verification?.status === "verified",
 		imageUrl: user.imageUrl || null,
 	};
+};
+
+/** The profile's email when Clerk has verified it, otherwise null. */
+export const readVerifiedEmail = (
+	profile: ClerkUserProfile | null,
+): string | null => {
+	// No profile could be loaded for this user.
+	if (!profile) return null;
+	// An unverified address proves nothing about who owns it.
+	if (!profile.emailVerified) return null;
+	return profile.email;
 };

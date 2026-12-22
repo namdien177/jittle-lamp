@@ -101,16 +101,21 @@ export function readVisibleActivePermanentAiDebugTokenSecret(
 		.sort((left, right) => right.createdAt - left.createdAt)[0]?.token ?? null;
 }
 
+// An agent has no page to resolve "/api" against, which is what a hosted build calls the API.
+function agentApiOrigin(): string {
+	if (!apiOrigin.startsWith("/")) return apiOrigin;
+	return `${window.location.origin}${apiOrigin}`;
+}
+
+// The guide says how to read, mark and record evidence. Prompts only hand over the token and the
+// evidence, so they stay right when the guide changes.
 export function buildAiEvidencePrompt(token: string): string {
-	return `Use Jittle Lamp's AI evidence debugging instructions from ${apiOrigin}/llms.txt.
+	return `Read ${agentApiOrigin()}/llms.txt before you work with Jittle Lamp evidence, and follow it.
 
-AI access token:
-${token}
-
-When I give you an evidence link or evidence id, use that token as:
+Send this header with every request:
 Authorization: Bearer ${token}
 
-Fetch the evidence debug information, inspect the session archive, console, network, lifecycle events, and artifacts, then explain what is confirmed by the evidence and what is only a hypothesis.`;
+When I give you an evidence link or id, investigate it. Tell me what the recording confirms, with times, and separately what is only a guess.`;
 }
 
 export function buildTargetEvidenceLlmPrompt(input: {
@@ -123,21 +128,17 @@ export function buildTargetEvidenceLlmPrompt(input: {
 	const query = input.orgId
 		? `?${new URLSearchParams({ orgId: input.orgId }).toString()}`
 		: "";
-	const debugEndpoint = `${apiOrigin}/ai/evidences/${encodeURIComponent(input.evidenceId)}/debug${query}`;
+	const debugEndpoint = `${agentApiOrigin()}/ai/evidences/${encodeURIComponent(input.evidenceId)}/debug${query}`;
 	const title = input.title?.trim();
 
-	return `Use Jittle Lamp's AI evidence debugging instructions from ${apiOrigin}/llms.txt.
+	return `Read ${agentApiOrigin()}/llms.txt and follow it to investigate this Jittle Lamp evidence now.
 
-Investigate this target evidence immediately.
-${title ? `Evidence title: ${title}\n` : ""}Evidence URL: ${input.evidenceUrl}
-Evidence ID: ${input.evidenceId}
-Debug endpoint: GET ${debugEndpoint}
+${title ? `Title: ${title}\n` : ""}Link: ${input.evidenceUrl}
+Evidence id: ${input.evidenceId}
+Start with: GET ${debugEndpoint}
 
-AI access token:
-${input.token}
-
-Use the token as:
+Send this header with every request:
 Authorization: Bearer ${input.token}
 
-Fetch the debug endpoint, prefer the session_archive artifact, inspect the session archive, console entries, network entries, lifecycle events, errors, and artifacts, then explain what is confirmed by the evidence and what is only a hypothesis.`;
+Tell me what the recording confirms, with times, and separately what is only a guess.`;
 }

@@ -15,7 +15,7 @@ import { Button } from "./components/ui/button";
 import { RequireAuth } from "./components/workspace/require-auth";
 import { WorkspaceShell } from "./components/workspace/workspace-shell";
 import { DesktopAuthApprovalPage, ExtensionAuthApprovalPage } from "./desktop-auth-page";
-import { ComingSoonPage } from "./pages/coming-soon";
+import { DocumentsPage } from "./pages/coming-soon";
 import { CloudEvidencePage, SharedEvidencePage } from "./pages/evidence-viewer";
 import { JoinPage } from "./pages/join";
 import { LandingPage } from "./pages/landing";
@@ -57,7 +57,7 @@ function WorkspaceGateFallback(): React.JSX.Element {
       <StatusScreen
         tone="error"
         title="Sign-in is not configured"
-        detail="Set CLERK_PUBLISHABLE_KEY to access the authenticated workspace."
+        detail="Set CLERK_PUBLISHABLE_KEY to turn it on."
       >
         <Button onClick={() => window.location.assign("/")}>Back to home</Button>
       </StatusScreen>
@@ -83,9 +83,9 @@ function NotFoundPage(): React.JSX.Element {
     <StatusScreen
       tone="error"
       title="Page not found"
-      detail="The page you’re looking for doesn’t exist or may have moved."
+      detail="This address leads nowhere. The page may have moved."
     >
-      <Button onClick={() => window.location.assign("/")}>Back to workspace</Button>
+      <Button onClick={() => window.location.assign("/")}>Go to recordings</Button>
     </StatusScreen>
   );
 }
@@ -93,7 +93,7 @@ function NotFoundPage(): React.JSX.Element {
 export const router = createBrowserRouter([
   {
     element: <RootLayout />,
-    hydrateFallbackElement: <StatusScreen loading title="Loading workspace" />,
+    hydrateFallbackElement: <StatusScreen loading title="Loading" />,
     errorElement: <RouteError />,
     children: [
       // Authenticated workspace (persistent shell across these routes).
@@ -106,7 +106,7 @@ export const router = createBrowserRouter([
           { path: "test-cases", lazy: async () => ({ Component: (await import("./pages/test-cases")).TestCasesPage }) },
           { path: "test-cases/:id", lazy: async () => ({ Component: (await import("./pages/test-case")).TestCasePage }) },
           { path: "test-runs/:runId", lazy: async () => ({ Component: (await import("./pages/test-run")).TestRunPage }) },
-          { path: "documents", element: <ComingSoonPage variant="documents" /> },
+          { path: "documents", element: <DocumentsPage /> },
           ...testCaseAdminRoutes,
           testingSettingsRoute,
           { path: "organisations", lazy: async () => ({ Component: (await import("./pages/organisations")).OrganisationsListPage }) },

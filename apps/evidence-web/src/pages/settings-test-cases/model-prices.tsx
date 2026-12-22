@@ -93,7 +93,7 @@ export function ModelPricesCard(props: { canManage: boolean; models: readonly st
                   <li key={modelId} className="flex flex-wrap items-start gap-2 text-sm text-muted-foreground">
                     <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
                     <span className="min-w-0 flex-1">
-                      <code className="font-mono text-xs text-foreground">{modelId}</code> · {modelPriceHint(rows, modelId)}
+                      <code className="font-mono text-xs text-foreground">{modelId}</code>, {modelPriceHint(rows, modelId)}
                     </span>
                     {status.kind === "unknown" && props.canManage ? (
                       <Button variant="secondary" size="sm" onClick={() => startEdit(null, modelId)}>

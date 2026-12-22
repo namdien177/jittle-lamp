@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useId } from "react";
 
 import { cn } from "../../lib/cn";
+import { FieldControlId } from "./field-context";
 import { Label } from "./label";
 
 export function FieldLabel(props: React.LabelHTMLAttributes<HTMLLabelElement>): React.JSX.Element {
@@ -32,10 +33,12 @@ export function Field(props: {
   className?: string;
   children: React.ReactNode;
 }): React.JSX.Element {
+  const ownId = useId();
+  const controlId = props.htmlFor ?? ownId;
   return (
     <div data-slot="field" data-invalid={props.error ? "true" : undefined} className={cn("flex flex-col gap-1.5", props.className)}>
-      {props.label ? <FieldLabel htmlFor={props.htmlFor}>{props.label}</FieldLabel> : null}
-      {props.children}
+      {props.label ? <FieldLabel htmlFor={controlId}>{props.label}</FieldLabel> : null}
+      <FieldControlId.Provider value={props.htmlFor ? undefined : controlId}>{props.children}</FieldControlId.Provider>
       {props.error ? <FieldError>{props.error}</FieldError> : props.hint ? <FieldDescription>{props.hint}</FieldDescription> : null}
     </div>
   );

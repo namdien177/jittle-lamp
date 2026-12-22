@@ -55,5 +55,5 @@ export function buildReviewedZipBlob(args: {
     recordingBytes: args.recordingBytes
   });
 
-  return new Blob([Uint8Array.from(zipBytes).buffer], { type: "application/zip" });
+  return new Blob([zipBytes as Uint8Array<ArrayBuffer>], { type: "application/zip" });
 }

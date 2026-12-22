@@ -42,7 +42,7 @@ function ShareTable(props: { rows: ShareRow[]; label: string; empty: string }): 
             <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(row.share * 100, row.costUsd > 0 ? 1.5 : 0)}%` }} />
           </div>
           <p className="text-xs text-muted-foreground">
-            {formatShare(row.share)} · {row.detail}
+            {formatShare(row.share)}, {row.detail}
           </p>
         </li>
       ))}
@@ -66,13 +66,13 @@ export function SettingsTestModelSpendPage(): React.JSX.Element {
   const labelEvery = bars.length > 31 ? 14 : bars.length > 10 ? 5 : 1;
 
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold">Model spend</h2>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      <div className="-mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold tracking-normal">AI spend</h2>
           <p className="text-sm text-muted-foreground">Cost of agent and judge calls across this organisation's runs.</p>
         </div>
-        <div role="radiogroup" aria-label="Period" className="flex overflow-hidden rounded-md border border-border bg-card">
+        <div role="radiogroup" aria-label="Period" className="flex rounded-md bg-muted p-0.5">
           {costPeriods.map((days) => (
             <button
               key={days}
@@ -80,7 +80,7 @@ export function SettingsTestModelSpendPage(): React.JSX.Element {
               role="radio"
               aria-checked={period === days}
               onClick={() => setPeriod(days)}
-              className={cn("px-3.5 py-1.5 text-sm font-semibold", pressable, period === days ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted")}
+              className={cn("rounded-[5px] px-3 py-1 text-sm font-medium", pressable, period === days ? "bg-background text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground")}
             >
               {days} days
             </button>
@@ -94,7 +94,7 @@ export function SettingsTestModelSpendPage(): React.JSX.Element {
       ) : report.data ? (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <StatTile label={`Total · ${period} days`} value={formatUsd(report.data.totalCostUsd)} />
+            <StatTile label={`Last ${period} days`} value={formatUsd(report.data.totalCostUsd)} />
             <StatTile label="Runs" value={report.data.runs.toLocaleString()} />
             <StatTile label="Per run" value={average === null ? "—" : formatUsd(average)} detail="average" />
           </div>

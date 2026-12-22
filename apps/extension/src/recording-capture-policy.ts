@@ -42,6 +42,11 @@ export class RecordingByteBudget {
   }
 }
 
+export const emptyRecordingMessage = [
+  "No video was captured, so the recording was not uploaded.",
+  "If you recorded your desktop on macOS, turn on your browser in System Settings > Privacy & Security > Screen & System Audio Recording, then restart the browser."
+].join(" ");
+
 type StoppableCaptureStream = {
   getTracks(): ArrayLike<{ stop(): void }>;
 };

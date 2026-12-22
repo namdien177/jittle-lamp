@@ -1,16 +1,29 @@
 import React from "react";
+import { TriangleAlert } from "lucide-react";
 
 import { cn } from "../lib/cn";
+import { Wordmark } from "./brand";
 
-function ModernLoader(): React.JSX.Element {
+/** A whole window for one short thing: a message, a password, a code. */
+export function StandaloneScreen(props: { title: string; detail?: React.ReactNode; isError?: boolean; children?: React.ReactNode; className?: string }): React.JSX.Element {
   return (
-    <div aria-hidden className="jl-modern-loader">
-      <span className="jl-modern-loader-ring" />
-    </div>
+    <main className="jl-status-screen">
+      <section className={cn("w-full max-w-sm pb-[10vh]", props.className)}>
+        <Wordmark className="mb-8 [.jl-app_&]:hidden" />
+        <div aria-live="polite">
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-foreground">
+            {props.isError ? <TriangleAlert aria-hidden className="size-5 shrink-0 text-destructive" /> : null}
+            {props.title}
+          </h1>
+          {props.detail ? <p className="mt-2 text-base text-muted-foreground">{props.detail}</p> : null}
+        </div>
+        {props.children ? <div className="mt-6">{props.children}</div> : null}
+      </section>
+    </main>
   );
 }
 
-/** Full-viewport centered panel used for loading / error / gated states. */
+/** Loading, a failure, or something that is not open to you. */
 export function StatusScreen(props: {
   title: string;
   detail?: React.ReactNode;
@@ -18,44 +31,23 @@ export function StatusScreen(props: {
   loading?: boolean;
   children?: React.ReactNode;
 }): React.JSX.Element {
-  const isLoading = Boolean(props.loading);
-
-  if (isLoading) {
+  if (props.loading) {
     return (
       <main className="jl-status-screen jl-status-screen-loading">
         <div className="jl-status-loading" aria-live="polite">
-          <ModernLoader />
+          <div aria-hidden className="jl-modern-loader">
+            <span className="jl-modern-loader-ring" />
+          </div>
           <h1 className="jl-status-loading-title">{props.title}</h1>
-          {props.detail ? (
-            <p className="jl-status-loading-detail">{props.detail}</p>
-          ) : null}
+          {props.detail ? <p className="jl-status-loading-detail">{props.detail}</p> : null}
           {props.children ? <div className="mt-5">{props.children}</div> : null}
         </div>
       </main>
     );
   }
-
   return (
-    <main className="jl-status-screen">
-      <section
-        aria-live="polite"
-        className="relative w-full max-w-md animate-rise rounded-lg border border-border bg-card p-7 shadow-soft"
-      >
-        <div className="flex items-center gap-2">
-          <h1
-            className={cn(
-              "font-display text-lg font-semibold tracking-tight",
-              props.tone === "error" ? "text-destructive" : "text-foreground"
-            )}
-          >
-            {props.title}
-          </h1>
-          {props.detail ? (
-            <p className="mt-2 text-base text-muted-foreground">{props.detail}</p>
-          ) : null}
-        </div>
-        {props.children ? <div className="mt-5">{props.children}</div> : null}
-      </section>
-    </main>
+    <StandaloneScreen title={props.title} detail={props.detail} isError={props.tone === "error"}>
+      {props.children ? <div className="flex flex-wrap gap-2">{props.children}</div> : null}
+    </StandaloneScreen>
   );
 }

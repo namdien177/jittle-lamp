@@ -56,6 +56,26 @@ const createQueuedRun = async () => {
 };
 
 describe("durable migration worker", () => {
+	it("polls an idle queue while another connection is writing", async () => {
+		const { db, run } = await createQueuedRun();
+		await db
+			.update(organizationMigrationRuns)
+			.set({ status: "paused" })
+			.where(eq(organizationMigrationRuns.id, run.id));
+		const worker = createMigrationWorker({
+			db,
+			handler: async () => "succeeded",
+		});
+
+		await db.transaction(async (tx) => {
+			await tx
+				.update(organizationMigrationRuns)
+				.set({ updatedAt: 10 })
+				.where(eq(organizationMigrationRuns.id, run.id));
+			expect(await worker.runOnce()).toBeFalse();
+		});
+	});
+
 	it("reclaims an expired lease after backend restart", async () => {
 		const { db, run } = await createQueuedRun();
 		await db

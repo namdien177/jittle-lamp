@@ -33,6 +33,7 @@ export const findActiveShareLink = async (db: BackendDb, locator: string) => {
 			evidenceId: true,
 			orgId: true,
 			teamId: true,
+			scopeType: true,
 			expiresAt: true,
 			revokedAt: true,
 		},

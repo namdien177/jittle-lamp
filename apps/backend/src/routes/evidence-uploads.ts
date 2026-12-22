@@ -31,13 +31,11 @@ import {
 } from "../services/daily-upload-quota";
 import {
 	createEvidencePlayback,
-	loadPlaybackEvidence,
-} from "../services/evidence-playback";
-import {
 	deriveEvidenceStatus,
+	findPlayableEvidence,
 	parseEvidenceStats,
-	resolveEvidenceCreatorProfile,
-} from "../services/evidence-summary";
+} from "../services/evidence-playback";
+import { resolveEvidenceCreatorProfile } from "../services/evidence-summary";
 import {
 	evidenceActivityEntity,
 	getRequestIpAddress,
@@ -280,6 +278,18 @@ const artifactReadUrlResponseSchema = t.Object({
 	url: t.String({ minLength: 1 }),
 	expiresAt: t.Number(),
 	renewAfterMs: t.Number(),
+});
+
+// Shared with the public share-link unlock, which returns the same playback payload.
+export const evidencePlaybackResponseSchema = t.Object({
+	evidence: loadEvidenceResponseSchema.properties.evidence,
+	artifacts: t.Array(evidenceArtifactSummarySchema),
+	readUrls: t.Array(
+		t.Composite(
+			artifactReadUrlResponseSchema,
+			t.Object({ artifactId: t.String() }),
+		),
+	),
 });
 
 type UploadedBlobMetadata = {
@@ -1911,16 +1921,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								"Loads evidence metadata and playback links in one authorized request",
 						},
 						response: {
-							200: t.Object({
-								evidence: loadEvidenceResponseSchema.properties.evidence,
-								artifacts: t.Array(evidenceArtifactSummarySchema),
-								readUrls: t.Array(
-									t.Composite(
-										artifactReadUrlResponseSchema,
-										t.Object({ artifactId: t.String() }),
-									),
-								),
-							}),
+							200: evidencePlaybackResponseSchema,
 							401: apiErrorSchema,
 							403: apiErrorSchema,
 							404: apiErrorSchema,
@@ -1961,9 +1962,9 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								organizationId: resolvedOrg.orgId,
 								role: resolvedOrg.role,
 							}),
-							loadPlaybackEvidence(db, {
+							findPlayableEvidence(db, {
 								evidenceId: params.id,
-								orgId: resolvedOrg.orgId,
+								organizationId: resolvedOrg.orgId,
 							}),
 						]);
 						if (
@@ -1987,26 +1988,19 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 								404,
 							);
 						}
-						const playback = await createEvidencePlayback(
-							{ storageRegistry, archiveCompactor },
+						const playback = await createEvidencePlayback({
 							evidence,
-						);
-						if (playback.status === "not_ready") {
-							set.status = 409;
+							tags: evidence.tags.map((assignment) => assignment.tag),
+							storageRegistry,
+							archiveCompactor,
+						});
+						if (!playback.ok) {
+							set.status = playback.status;
 							return createApiError(
 								requestId,
-								"EVIDENCE_NOT_READY",
-								"The recording is still uploading. Try again shortly.",
-								409,
-							);
-						}
-						if (playback.status === "storage_unavailable") {
-							set.status = 503;
-							return createApiError(
-								requestId,
-								"ARTIFACT_STORAGE_NOT_CONFIGURED",
-								"S3 artifact storage is not configured",
-								503,
+								playback.code,
+								playback.message,
+								playback.status,
 							);
 						}
 						// The audit entry is written after the response is sent; the links do not wait on it.
@@ -2016,12 +2010,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							action: "evidence.download_url.created",
 							entity: evidenceActivityEntity(evidence.id),
 							message: "Created evidence playback links",
-							metadata: {
-								artifactIds: [
-									playback.videoArtifactId,
-									playback.archiveArtifactId,
-								],
-							},
+							metadata: { artifactIds: playback.artifactIds },
 							ipAddress: getRequestIpAddress(request),
 						}).catch((error: unknown) => {
 							requestLogger.warn(
@@ -2413,6 +2402,17 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 						if (payload.byteLength > maximumBytes) {
 							set.status = 413;
 							return tooLargeResponse;
+						}
+
+						// A recording with no bytes has nothing to play; storing it hides a failed capture.
+						if (artifact.kind === "recording" && payload.byteLength === 0) {
+							set.status = 422;
+							return createApiError(
+								requestId,
+								"RECORDING_EMPTY",
+								"The recording has no video, so it was not uploaded",
+								422,
+							);
 						}
 
 						// The quota was reserved with the declared size; charge anything sent beyond it.

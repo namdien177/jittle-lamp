@@ -98,6 +98,24 @@ describe("createDraftStorageCheckpoint", () => {
     ).toBeTrue();
   });
 
+  test("fills the exact UTF-8 budget with anchors and the newest events in order", () => {
+    const draft = buildLargeDraft();
+    const latest = { at: draft.updatedAt, payload: { kind: "console" as const, level: "info" as const, message: "Tiếng Việt 💡", args: [] } };
+    draft.events.push(latest);
+    const expected = { ...draft, events: [...draft.events.slice(0, 2), latest] };
+    const limit = estimateSerializedBytes(expected);
+
+    expect(createDraftStorageCheckpoint(draft, limit)).toEqual(expected);
+    expect(createDraftStorageCheckpoint(draft, limit - 1).events).toEqual(draft.events.slice(0, 2));
+  });
+
+  test("does not persist a single event larger than the checkpoint budget", () => {
+    const draft = buildLargeDraft();
+    draft.events = [{ at: draft.updatedAt, payload: { kind: "lifecycle", phase: "recording", detail: "x".repeat(4000) } }];
+    const budget = estimateSerializedBytes({ ...draft, events: [] });
+    expect(createDraftStorageCheckpoint(draft, budget)).toEqual({ ...draft, events: [] });
+  });
+
   test("redacts sensitive network details before persistent storage", () => {
     let draft = createSessionDraft({
       page: {

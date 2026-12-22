@@ -9,6 +9,7 @@ This is a Bun workspace. Application code lives in `apps/`: `extension` for the 
 - `bun run build`: builds shared packages, viewer packages, extension, web viewer and MCP server. It does not build the desktop app.
 - `bun run typecheck`: runs TypeScript over the full workspace.
 - `bun test`: runs all Bun tests.
+- `bun run --cwd apps/evidence-web test:e2e`: runs the end-to-end tests against the real backend, web build and browser.
 - `bun run --cwd apps/extension build`: rebuilds unpacked extension assets into `apps/extension/dist/`.
 - `bun run --cwd apps/backend dev`: starts the backend in watch mode.
 - `bun run --cwd apps/backend lint`: runs Biome checks for backend `src` and `test`.
@@ -21,7 +22,9 @@ Use TypeScript ESM. Prefer explicit schema validation with Zod for persisted or 
 
 ## Testing Guidelines
 
-Tests use Bun’s test runner. Add focused unit or contract tests near the behavior boundary: schemas in `tests/extension-contracts.test.ts`, session archive behavior in `tests/session-contracts.test.ts`, archive compaction rules in `tests/archive-compaction.test.ts`, timeline labels/filtering in `tests/timeline.test.ts`, and recovery/background behavior in `tests/background-recovery.test.ts`. Run targeted tests during development, then `bun run typecheck` and `bun test` before opening a PR. The browser tests in `packages/e2e-runner/browser/` start real browsers and servers; a few fail when the whole suite runs at once, so rerun them alone (`bun test packages/e2e-runner/browser`) before treating a failure as real.
+Cover what a person or an agent does with an end-to-end test in `apps/evidence-web/e2e/` (`*.e2e.ts`, Playwright). Each test gets its own backend and database, so tests can run in any order. Find things by role and name, wait for a visible result rather than a time, and check what the next person or agent gets.
+
+Other tests use Bun’s test runner. Add focused unit or contract tests near the behavior boundary, for what a journey cannot reach: schemas in `tests/extension-contracts.test.ts`, session archive behavior in `tests/session-contracts.test.ts`, archive compaction rules in `tests/archive-compaction.test.ts`, timeline labels/filtering in `tests/timeline.test.ts`, and recovery/background behavior in `tests/background-recovery.test.ts`. Run targeted tests during development, then `bun run typecheck` and `bun test` before opening a PR. The browser tests in `packages/e2e-runner/browser/` start real browsers and servers; a few fail when the whole suite runs at once, so rerun them alone (`bun test packages/e2e-runner/browser`) before treating a failure as real.
 
 ## Commit & Pull Request Guidelines
 

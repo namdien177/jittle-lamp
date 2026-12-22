@@ -13,7 +13,7 @@ export function RouteError(): React.JSX.Element {
   if (isRouteErrorResponse(error)) {
     if (error.status === 404) {
       title = "Page not found";
-      detail = "The page you’re looking for doesn’t exist or may have moved.";
+      detail = "This address leads nowhere. The page may have moved.";
     } else {
       title = `${error.status} ${error.statusText}`;
       detail = typeof error.data === "string" ? error.data : detail;
@@ -24,12 +24,10 @@ export function RouteError(): React.JSX.Element {
 
   return (
     <StatusScreen tone="error" title={title} detail={detail}>
-      <div className="flex gap-2">
-        <Button onClick={() => window.location.assign("/")}>Back to workspace</Button>
-        <Button variant="outline" onClick={() => window.location.reload()}>
-          Reload
-        </Button>
-      </div>
+      <Button onClick={() => window.location.assign("/")}>Go to recordings</Button>
+      <Button variant="outline" onClick={() => window.location.reload()}>
+        Reload
+      </Button>
     </StatusScreen>
   );
 }

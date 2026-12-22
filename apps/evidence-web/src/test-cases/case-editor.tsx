@@ -83,7 +83,7 @@ export function useCaseEditor(detail: TestCaseDetail): CaseEditor {
       if (existing?.cache === "active") continue;
       status[script.stepId] = {
         cache: script.status,
-        cacheDetail: script.status === "active" ? `v${script.version} · replayed ${script.verifiedCount}×` : script.staleReason,
+        cacheDetail: script.status === "active" ? `v${script.version}, replayed ${script.verifiedCount}×` : script.staleReason,
         lastOutcome: existing?.lastOutcome ?? null
       };
     }
@@ -121,7 +121,7 @@ export function useCaseEditor(detail: TestCaseDetail): CaseEditor {
           setConflict(null);
           loadedVersion.current = { id: updated.id, version: updated.transcriptVersion };
           setDoc(editorDocFromDetail(updated));
-          toast.success("Case saved", `${updated.key} · v${updated.transcriptVersion}`);
+          toast.success("Case saved", `${updated.key}, v${updated.transcriptVersion}`);
         },
         onError: (error) => {
           if (isConflictError(error)) {

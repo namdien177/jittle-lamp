@@ -53,7 +53,7 @@ export function SettingsTestAgentNotesPage(): React.JSX.Element {
   };
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Agent notes"

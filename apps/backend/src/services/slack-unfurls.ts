@@ -3,11 +3,9 @@ import { z } from "zod/v4";
 
 import type { RuntimeConfig } from "../config/runtime";
 import { evidences, organizations, slackUserLinks } from "../db/schema";
+import { parseEvidenceStats } from "./evidence-playback";
 import { createEvidencePolicy } from "./evidence-policy";
-import {
-	parseEvidenceStats,
-	resolveEvidenceCreatorProfile,
-} from "./evidence-summary";
+import { resolveEvidenceCreatorProfile } from "./evidence-summary";
 import { findActiveShareLink } from "./share-links";
 import type { SlackApi } from "./slack-api";
 import { findSlackBotToken } from "./slack-installations";
@@ -155,7 +153,10 @@ const evidenceIdForLink = async (
 ): Promise<string | null> => {
 	if (link.kind === "evidence") return link.evidenceId;
 	const shareLink = await findActiveShareLink(db, link.locator);
-	return shareLink?.evidenceId ?? null;
+	if (!shareLink) return null;
+	// A public link asks for its password first; a card would show the title without it.
+	if (shareLink.scopeType === "public") return null;
+	return shareLink.evidenceId;
 };
 
 // The same rule as the web viewer: the Jittle Lamp user must be allowed to view the evidence.
@@ -165,7 +166,7 @@ const findEvidenceForViewer = async (
 	link: EvidenceLink,
 ): Promise<EvidenceForViewer> => {
 	const evidenceId = await evidenceIdForLink(db, link);
-	// Expired, revoked or unknown share link.
+	// Expired, revoked, unknown or password-protected share link.
 	if (!evidenceId) return { status: "not_found" };
 	const evidence = await loadEvidence(db, evidenceId);
 	// Deleted or never existed.

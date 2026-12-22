@@ -5,6 +5,7 @@ import type { CreateTestRunResponse, ExecutionMode, TestCaseDetail, TestCaseSumm
 import { Button } from "../components/ui/button";
 import { SimpleDialog } from "../components/ui/dialog";
 import { Field } from "../components/ui/field";
+import { Checkbox } from "../components/ui/checkbox";
 import { SimpleSelect } from "../components/ui/select";
 import { Hint } from "../components/ui/tooltip";
 import { cn } from "../lib/cn";
@@ -115,8 +116,8 @@ export function RunDialog(props: {
           ) : (
             <p>
               <strong>Queued</strong>
-              {formatQueuePosition({ queuePosition: result.queuePosition, queueDepth: result.queueDepth ?? null }) ? ` · ${formatQueuePosition({ queuePosition: result.queuePosition, queueDepth: result.queueDepth ?? null })} in the queue` : ""}
-              {result.runIds.length > 1 ? ` · ${result.runIds.length} runs in a dataset batch` : ""}. Follow it on the run page.
+              {formatQueuePosition({ queuePosition: result.queuePosition, queueDepth: result.queueDepth ?? null }) ? `, ${formatQueuePosition({ queuePosition: result.queuePosition, queueDepth: result.queueDepth ?? null })} in the queue` : ""}
+              {result.runIds.length > 1 ? `, ${result.runIds.length} runs in a dataset batch` : ""}. Follow it on the run page.
             </p>
           )}
           <Field label="Same run from a terminal">
@@ -130,7 +131,7 @@ export function RunDialog(props: {
               ariaLabel="Environment"
               value={environmentId}
               onValueChange={setEnvironmentId}
-              options={props.environments.map((candidate) => ({ value: candidate.id, label: `${candidate.name} · ${candidate.runnerPool}` }))}
+              options={props.environments.map((candidate) => ({ value: candidate.id, label: `${candidate.name}, ${candidate.runnerPool}` }))}
             />
           </Field>
           <Field label="Execution" hint={chosen?.note ?? undefined}>
@@ -170,13 +171,13 @@ export function RunDialog(props: {
           <Field label="Cache">
             <SimpleSelect ariaLabel="Cache mode" value={cacheMode} onValueChange={(value) => setCacheMode(value as CacheMode)} options={(Object.keys(cacheModeLabels) as CacheMode[]).map((value) => ({ value, label: cacheModeLabels[value] }))} />
           </Field>
-          <label className="flex items-center gap-2 text-base">
-            <input type="checkbox" className="accent-[var(--primary)]" checked={force} onChange={(event) => setForce(event.currentTarget.checked)} />
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={force} onCheckedChange={setForce} />
             Run again even if the same run is queued or just finished
           </label>
           {props.hasDataset ? (
-            <label className="flex items-center gap-2 text-base">
-              <input type="checkbox" className="accent-[var(--primary)]" checked={dataset} onChange={(event) => setDataset(event.currentTarget.checked)} />
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={dataset} onCheckedChange={setDataset} />
               Run every dataset row as a batch
             </label>
           ) : null}

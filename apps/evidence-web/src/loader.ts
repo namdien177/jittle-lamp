@@ -1,6 +1,9 @@
 import { unzipSync } from "fflate";
 import {
   findRecordingArtifact,
+  isRecordingArtifactKind,
+  recordingFileNameForMimeType,
+  sessionArchiveFileName,
   parseSessionArchiveJson,
   pickSessionBundleFiles,
   type ActionMergeGroup,
@@ -13,23 +16,50 @@ import { deriveTimeline, getArchiveMergeGroups } from "@jittle-lamp/viewer-core"
 export type LoadedSession = {
   archive: SessionArchive;
   videoUrl: string;
-  recordingBytes: Uint8Array;
+  /** Null while the video streams from its link instead. */
+  recordingBytes: Uint8Array | null;
   timeline: TimelineItem[];
   mergeGroups: ActionMergeGroup[];
 };
 
+export type ZipSession = LoadedSession & { recordingBytes: Uint8Array };
+
 function createVideoBlob(bytes: Uint8Array, mimeType: string): Blob {
-  const stableBytes = Uint8Array.from(bytes);
-  return new Blob([stableBytes], { type: mimeType });
+  // File reads, fetch and fflate all return ordinary ArrayBuffer-backed views.
+  return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType });
 }
 
-export class WebSessionZipLoader implements SessionLoader<File, LoadedSession> {
-  async load(file: File): Promise<LoadedSession> {
-    const buffer = await file.arrayBuffer();
-    const files = unzipSync(new Uint8Array(buffer));
-    const { archiveJson, recording, recordingFileName, recordingMimeType } = pickSessionBundleFiles(files);
+export async function readSessionBundle(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // Runner ZIPs also contain a report and per-step screenshots. Neither is used by the player.
+  return pickSessionBundleFiles(unzipSync(bytes, { filter: isSessionFile }));
+}
+
+function isSessionFile(entry: { name: string }): boolean {
+  const name = entry.name.slice(entry.name.lastIndexOf("/") + 1);
+  return name === sessionArchiveFileName || isRecordingArtifactKind(name);
+}
+
+// Manual uploads can have an MP4 download and a pre-conversion WebM declaration.
+export function alignRecordingArtifact(archive: Pick<SessionArchive, "sessionId" | "artifacts">, mimeType: string, bytes: number): void {
+  const kind = recordingFileNameForMimeType(mimeType);
+  const recording = findRecordingArtifact(archive);
+  // Preserve the original codec information when the recording has not changed format.
+  if (recording?.kind === kind) return;
+  const artifact = { kind, mimeType, bytes, relativePath: `${archive.sessionId}/${kind}` };
+  if (!recording) {
+    archive.artifacts.push(artifact);
+    return;
+  }
+  Object.assign(recording, artifact);
+}
+
+export class WebSessionZipLoader implements SessionLoader<File, ZipSession> {
+  async load(file: File): Promise<ZipSession> {
+    const { archiveJson, recording, recordingFileName, recordingMimeType } = await readSessionBundle(file);
 
     const archive = parseSessionArchiveJson(archiveJson);
+    alignRecordingArtifact(archive, recordingMimeType, recording.byteLength);
 
     // The archive's MIME type may carry codecs; it is used only when it describes the bundled file.
     const declared = archive.artifacts.find((artifact) => artifact.kind === recordingFileName);
@@ -39,14 +69,14 @@ export class WebSessionZipLoader implements SessionLoader<File, LoadedSession> {
     return {
       archive,
       videoUrl,
-      recordingBytes: Uint8Array.from(recording),
+      recordingBytes: recording,
       timeline: deriveTimeline(archive),
       mergeGroups: getArchiveMergeGroups(archive)
     };
   }
 }
 
-export async function loadSessionZip(file: File): Promise<LoadedSession> {
+export async function loadSessionZip(file: File): Promise<ZipSession> {
   return new WebSessionZipLoader().load(file);
 }
 
@@ -72,7 +102,7 @@ export async function loadRemoteSessionArtifacts(input: {
   const archive = parseSessionArchiveJson(await response.text());
   const recordingArtifact = findRecordingArtifact(archive);
   let videoUrl = input.videoUrl;
-  let recordingBytes: Uint8Array = new Uint8Array();
+  let recordingBytes: Uint8Array | null = null;
 
   if (recordingBytesPromise) {
     recordingBytes = await recordingBytesPromise;

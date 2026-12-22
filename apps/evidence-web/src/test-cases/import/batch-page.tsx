@@ -114,18 +114,13 @@ export function TestCaseImportBatchPage(): React.JSX.Element {
   return (
     <>
       <PageHeader
-        eyebrow={
-          <Link to="/test-cases/import" className="hover:text-foreground">
-            Import
-          </Link>
-        }
-        title={`Import batch · ${batch.sourceKind}`}
-        description={`Started ${formatRelativeTime(batch.createdAt)} · ${batch.counts.total.toLocaleString()} rows`}
+        title={`Import from ${batch.sourceKind}`}
+        description={`Started ${formatRelativeTime(batch.createdAt)}, ${batch.counts.total.toLocaleString()} rows`}
         actions={
           <>
             <Badge variant={batch.status === "error" ? "danger" : batch.status === "done" ? "success" : "outline"}>
               {batch.status === "parsing" && overview.exploring > 0
-                ? `${batch.items.length - overview.exploring} of ${batch.items.length} explored${idlePools.length > 0 ? " · no runner" : ""}`
+                ? `${batch.items.length - overview.exploring} of ${batch.items.length} explored${idlePools.length > 0 ? ", no runner" : ""}`
                 : (statusLabel[batch.status] ?? batch.status)}
             </Badge>
             <Button
@@ -188,14 +183,14 @@ export function TestCaseImportBatchPage(): React.JSX.Element {
           <StatTile label="Updated" value={batch.counts.updated} />
           <StatTile label="Skipped" value={batch.counts.skipped} />
           <StatTile label="Errors" value={batch.counts.errors} tone={batch.counts.errors > 0 ? "danger" : "default"} />
-          <StatTile label="Similar" value={overview.exact + overview.near} detail={`${overview.exact} exact · ${overview.near} near`} tone={overview.exact + overview.near > 0 ? "warning" : "default"} />
+          <StatTile label="Similar" value={overview.exact + overview.near} detail={`${overview.exact} exact, ${overview.near} near`} tone={overview.exact + overview.near > 0 ? "warning" : "default"} />
         </div>
 
         <AdminCard
           title="Rows"
           description={
             batch.status === "ready"
-              ? `${overview.toCreate} create · ${overview.toUpdate} update · ${overview.toMerge} merge · ${overview.toSkip} skip${overview.normalising ? ` · ${overview.normalising} normalising` : ""}`
+              ? `${overview.toCreate} create, ${overview.toUpdate} update, ${overview.toMerge} merge, ${overview.toSkip} skip${overview.normalising ? `, ${overview.normalising} normalising` : ""}`
               : overview.exploring > 0
                 ? "Each row is tried on a browser and written as steps from what the agent did. Rows can be committed once all are explored."
                 : overview.lintErrors > 0

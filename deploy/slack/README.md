@@ -1,6 +1,6 @@
 # Slack app for evidence previews
 
-The backend (`apps/backend/src/routes/slack.ts`) shows Jittle Lamp evidence links in Slack as Work Objects. Each person who shares or opens a link connects their own Jittle Lamp account once, and every card and details pane is checked against that account.
+The backend (`apps/backend/src/routes/slack.ts`) shows Jittle Lamp evidence links in Slack as Work Objects. Each person who shares or opens a link connects their own Jittle Lamp account once, and every card and details pane is checked against that account. Links protected by a password stay plain links, so the password is always asked for.
 
 ## Create the app
 
@@ -12,7 +12,7 @@ The backend (`apps/backend/src/routes/slack.ts`) shows Jittle Lamp evidence link
 
 ## Add it to a workspace
 
-In Jittle Lamp, open **Testing → Settings → Slack previews** and choose **Add to Slack** (needs the `test_config.manage` permission). Slack sends the browser back to that page when the install finishes.
+In Jittle Lamp, open **Settings → Testing → Slack previews** and choose **Add to Slack** (needs the `test_config.manage` permission). Slack sends the browser back to that page when the install finishes.
 
 ## Embedded player limits
 

@@ -21,7 +21,10 @@ import { ensureDefaultOrganizationRoles } from "./organization-permissions";
 
 export type BackendDb = LibSQLDatabase<typeof appSchema>;
 
-type ProvisioningSource = "auth-middleware" | "clerk-callback";
+type ProvisioningSource =
+	| "auth-middleware"
+	| "clerk-callback"
+	| "invitation-accept";
 
 type ProvisioningUserProfile = Pick<
 	ClerkUserProfile,
@@ -57,6 +60,18 @@ const findAlreadyProvisioned = async (db: BackendDb, clerkUserId: string) =>
 		},
 		columns: { id: true, clerkUserId: true, activeOrgId: true },
 	});
+
+/** The local account id of a Clerk user, or null when they have never registered. */
+export const findLocalUserIdByClerkUserId = async (
+	db: BackendDb,
+	clerkUserId: string,
+): Promise<string | null> => {
+	const user = await db.query.users.findFirst({
+		where: eq(users.clerkUserId, clerkUserId),
+		columns: { id: true },
+	});
+	return user?.id ?? null;
+};
 
 const writeProvisioningEvent = async (
 	db: BackendDb,

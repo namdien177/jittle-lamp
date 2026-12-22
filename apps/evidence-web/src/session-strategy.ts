@@ -1,6 +1,6 @@
 import type { SessionLoader } from "@jittle-lamp/shared";
 
-import { loadSessionZip, type LoadedSession } from "./loader";
+import { loadSessionZip, type ZipSession } from "./loader";
 
 export type WebSessionLoadMode = "local" | "remote";
 
@@ -9,14 +9,14 @@ export type RemoteSessionRequest = {
   authToken?: string;
 };
 
-export interface WebSessionStrategy<TInput> extends SessionLoader<TInput, LoadedSession> {
+export interface WebSessionStrategy<TInput> extends SessionLoader<TInput, ZipSession> {
   readonly mode: WebSessionLoadMode;
 }
 
 export class LocalZipWebSessionStrategy implements WebSessionStrategy<File> {
   readonly mode = "local" as const;
 
-  async load(file: File): Promise<LoadedSession> {
+  async load(file: File): Promise<ZipSession> {
     return loadSessionZip(file);
   }
 }
@@ -24,7 +24,7 @@ export class LocalZipWebSessionStrategy implements WebSessionStrategy<File> {
 export class RemoteZipWebSessionStrategy implements WebSessionStrategy<RemoteSessionRequest> {
   readonly mode = "remote" as const;
 
-  async load(input: RemoteSessionRequest): Promise<LoadedSession> {
+  async load(input: RemoteSessionRequest): Promise<ZipSession> {
     const headers = new Headers();
 
     if (input.authToken) {

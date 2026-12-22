@@ -1,3 +1,6 @@
+export { commentMoment, formatClock, formatRowTime, splitCommentTimes, type CommentPart } from "@jittle-lamp/shared";
+import { formatClock } from "@jittle-lamp/shared";
+
 export function formatCommentTime(value: number): string {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
@@ -5,37 +8,17 @@ export function formatCommentTime(value: number): string {
   }).format(new Date(value));
 }
 
-export function mediaDuration(video: HTMLVideoElement): number {
-  if (Number.isFinite(video.duration) && video.duration > 0) {
-    return video.duration;
-  }
-
-  if (video.seekable.length > 0) {
-    const seekableEnd = video.seekable.end(video.seekable.length - 1);
-    if (Number.isFinite(seekableEnd) && seekableEnd > 0) {
-      return seekableEnd;
-    }
-  }
-
-  return 0;
-}
-
-export function formatClockTime(totalSeconds: number): string {
-  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-  }
-
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
-
-export function statusTone(code: number | null): "ok" | "err" | "" {
+export function statusTone(code: number | null): "ok" | "warn" | "err" | "" {
   if (code === null) return "";
   if (code >= 200 && code < 300) return "ok";
-  if (code >= 400) return "err";
+  if (code >= 500) return "err";
+  if (code >= 400) return "warn";
   return "";
+}
+
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+  return formatClock(ms / 1000);
 }

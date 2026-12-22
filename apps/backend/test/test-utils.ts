@@ -5,6 +5,7 @@ import {
 	createSessionDraft,
 	recordingFileName,
 	recordingMp4FileName,
+	type SessionEvent,
 	sessionArchiveFileName,
 	sessionArchiveSchema,
 	sessionSchemaVersion,
@@ -36,6 +37,7 @@ export const sha256Hex = async (value: string): Promise<string> => {
 
 export const createAutomationEvidenceZip = (
 	sessionId = "jl_automation_upload_001",
+	events: SessionEvent[] = [],
 ) => {
 	const now = new Date("2024-06-01T12:00:00.000Z");
 	const draft = createSessionDraft({
@@ -58,6 +60,7 @@ export const createAutomationEvidenceZip = (
 					detail: "Automation test completed.",
 				},
 			},
+			...events,
 		],
 	});
 

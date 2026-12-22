@@ -4,6 +4,10 @@
   "installCommand": "bun install",
   "rewrites": [
     {
+      "source": "/llms.txt",
+      "destination": "https://jl-api.monthlyparty.com/llms.txt"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://jl-api.monthlyparty.com/:path*"
     },

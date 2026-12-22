@@ -3,6 +3,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronsUpDown } from "lucide-react";
 
 import { cn } from "../../lib/cn";
+import { useControlId } from "./field-context";
 
 // shadcn/ui Select on Base UI primitives.
 
@@ -17,10 +18,13 @@ export function SelectTrigger({
   className,
   size = "default",
   children,
+  id,
   ...props
 }: React.ComponentProps<typeof BaseSelect.Trigger> & { size?: "sm" | "default" }): React.JSX.Element {
+  const controlId = useControlId(id);
   return (
     <BaseSelect.Trigger
+      {...(controlId ? { id: controlId } : {})}
       data-slot="select-trigger"
       data-size={size}
       className={cn(

@@ -97,7 +97,7 @@ export function CopyFrameButton(props: { videoRef: React.RefObject<HTMLVideoElem
   return (
     <button
       type="button"
-      className="jl-vm-vc-icon jl-vm-vc-frame"
+      className="jl-vm-icon"
       aria-label={label}
       data-state={state}
       data-tip={label}
@@ -105,11 +105,11 @@ export function CopyFrameButton(props: { videoRef: React.RefObject<HTMLVideoElem
       onClick={handleClick}
     >
       {state === "copied" ? (
-        <Check aria-hidden size={18} />
+        <Check aria-hidden size={16} />
       ) : state === "failed" ? (
-        <CircleAlert aria-hidden size={18} />
+        <CircleAlert aria-hidden size={16} />
       ) : (
-        <Camera aria-hidden size={18} />
+        <Camera aria-hidden size={16} />
       )}
     </button>
   );

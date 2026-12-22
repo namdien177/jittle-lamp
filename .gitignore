@@ -25,6 +25,9 @@ apps/backend/*.db
 !.env.e2e.sample
 .e2e/
 
+# Traces and screenshots of failed web E2E tests
+apps/evidence-web/e2e/.results/
+
 # Runner pool deployment config (holds the registration token)
 deploy/runner/runner.env
 

@@ -154,18 +154,26 @@ describe("OrganizationMigration", () => {
 		expect(inbound).toHaveLength(1);
 		expect(inbound[0]?.accessState).toBe("importing");
 
+		let workerTime = Date.now();
 		const sourceWorker = createMigrationWorker({
 			db: sourceDb,
+			now: () => workerTime,
 			handler: sourceMigration.processRun,
 		});
 		const targetWorker = createMigrationWorker({
 			db: targetDb,
 			handler: targetMigration.processRun,
 		});
-		expect(await sourceWorker.runOnce()).toBeTrue();
-		expect(await targetWorker.runOnce()).toBeTrue();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-		expect(await sourceWorker.runOnce()).toBeTrue();
+		const syncWithPeer = async () => {
+			expect(await sourceWorker.runOnce()).toBeTrue();
+			expect(await targetWorker.runOnce()).toBeTrue();
+			// A waiting source becomes eligible for another poll exactly one second later.
+			workerTime += 999;
+			expect(await sourceWorker.runOnce()).toBeFalse();
+			workerTime += 1;
+			expect(await sourceWorker.runOnce()).toBeTrue();
+		};
+		await syncWithPeer();
 		const syncedSource = await sourceMigration.getStatus(
 			sourceAdmin.id,
 			sourceOrg.id,
@@ -216,10 +224,7 @@ describe("OrganizationMigration", () => {
 
 		const runDelta = async () => {
 			await sourceMigration.startRun(sourceOrg.id, "delta");
-			expect(await sourceWorker.runOnce()).toBeTrue();
-			expect(await targetWorker.runOnce()).toBeTrue();
-			await new Promise((resolve) => setTimeout(resolve, 1_100));
-			expect(await sourceWorker.runOnce()).toBeTrue();
+			await syncWithPeer();
 			const status = await sourceMigration.getStatus(
 				sourceAdmin.id,
 				sourceOrg.id,
@@ -272,10 +277,7 @@ describe("OrganizationMigration", () => {
 			.set({ title: "Updated by delta", updatedAt: Date.now() })
 			.where(eq(evidences.id, sourceEvidence.id));
 		await sourceMigration.startRun(sourceOrg.id, "delta");
-		expect(await sourceWorker.runOnce()).toBeTrue();
-		expect(await targetWorker.runOnce()).toBeTrue();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-		expect(await sourceWorker.runOnce()).toBeTrue();
+		await syncWithPeer();
 		const failedDrift = await sourceMigration.getStatus(
 			sourceAdmin.id,
 			sourceOrg.id,
@@ -283,10 +285,7 @@ describe("OrganizationMigration", () => {
 		expect(failedDrift.run?.status).toBe("failed");
 		expect(failedDrift.run?.errorCode).toBe("TARGET_DRIFT");
 		await sourceMigration.retryRun(failedDrift.run?.id as string, true);
-		expect(await sourceWorker.runOnce()).toBeTrue();
-		expect(await targetWorker.runOnce()).toBeTrue();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-		expect(await sourceWorker.runOnce()).toBeTrue();
+		await syncWithPeer();
 		destinationEvidence = await targetDb.query.evidences.findFirst({
 			where: eq(evidences.orgId, destinationOrgId as string),
 		});
@@ -324,10 +323,7 @@ describe("OrganizationMigration", () => {
 		expect(unlocked?.accessState).toBe("writable");
 
 		await sourceMigration.startRun(sourceOrg.id, "final");
-		expect(await sourceWorker.runOnce()).toBeTrue();
-		expect(await targetWorker.runOnce()).toBeTrue();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-		expect(await sourceWorker.runOnce()).toBeTrue();
+		await syncWithPeer();
 		const completedSource = await sourceMigration.getStatus(
 			sourceAdmin.id,
 			sourceOrg.id,

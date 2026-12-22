@@ -37,12 +37,12 @@ export function SettingsTestQueriesPage(): React.JSX.Element {
 
   const deleteQuery = (query: TestQuery) =>
     remove.mutate(query.id, {
-      onSuccess: () => toast.success("Query deleted", `${query.profile} · ${query.name}`),
+      onSuccess: () => toast.success("Query deleted", `${query.profile}, ${query.name}`),
       onError: (error) => toast.error("Delete failed", error instanceof Error ? error.message : undefined)
     });
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Queries"
@@ -132,7 +132,7 @@ function QueryDialog(props: { query: TestQuery | null; profiles: readonly TestCr
     if (!valid || props.readOnly) return;
     try {
       const saved = await save.mutateAsync({ credentialId: form.credentialId, name: form.name.trim(), sqlText: form.sqlText.trim(), params: parseQueryParams(form.paramsText).params });
-      toast.success(source ? "Query saved" : "Query added", `${saved.profile} · ${saved.name}`);
+      toast.success(source ? "Query saved" : "Query added", `${saved.profile}, ${saved.name}`);
       props.onClose();
     } catch {
       // The error note below shows what the server refused.

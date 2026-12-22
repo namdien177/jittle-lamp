@@ -2,15 +2,36 @@ export type { StorageAdapter, PlaybackAdapter, ShareAdapter, NotesAdapter, Viewe
 
 import {
   getStepAnnotations,
-  stepTag,
   buildSectionTimeline,
   buildTimeline,
   buildVisibleActionRangeSelection,
+  filterTimelineByStep,
   getContiguousMergeableActionIds,
+  timelineSeverity,
   type TimelineItem,
+  type TimelineLaneSeverity,
   type TimelineSection
 } from "@jittle-lamp/shared";
 import type { ActionMergeGroup, NetworkSubtype, SessionArchive, StepAnnotation } from "@jittle-lamp/shared";
+
+export {
+  deriveProblems,
+  filterTimelineByStep,
+  splitRequestUrl,
+  timelineSeverity,
+  type ReviewProblem,
+  type TimelineLaneSeverity
+} from "@jittle-lamp/shared";
+export {
+  buildActivityRows,
+  buildReproSteps,
+  keepProblemsWithCause,
+  problemIndexAt,
+  problemsToVisit,
+  type ActivityRow,
+  type QuietGroup,
+  type ActivitySource
+} from "./review";
 
 export type FeedbackTone = "neutral" | "success" | "error";
 export type AppPhase = "idle" | "loading" | "error" | "viewing";
@@ -113,39 +134,6 @@ export function deriveSectionTimeline(
   const steps = getStepAnnotations(archive);
   // A filter left over from another archive does not empty the list.
   return steps.some((step) => step.stepId === stepFilter) ? filterTimelineByStep(items, steps, stepFilter) : items;
-}
-
-const hasStepTag = (item: TimelineItem): boolean => (item.tags ?? []).some((tag) => tag.startsWith("step:"));
-
-// Entries tagged `step:<id>` belong to the step. Entries that carry no step tag at all (for example
-// network traffic captured without a step scope) belong to it when they fall inside its time window.
-export function filterTimelineByStep(
-  items: ReadonlyArray<TimelineItem>,
-  steps: ReadonlyArray<StepAnnotation>,
-  stepId: string
-): TimelineItem[] {
-  // A macro step owns the entries of the steps it expanded into.
-  const owned = new Set([stepId]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const candidate of steps) {
-      if (candidate.parentStepId !== null && owned.has(candidate.parentStepId) && !owned.has(candidate.stepId)) {
-        owned.add(candidate.stepId);
-        grew = true;
-      }
-    }
-  }
-  const tags = new Set([...owned].map(stepTag));
-  const step = steps.find((candidate) => candidate.stepId === stepId);
-  const startMs = step ? Date.parse(step.startedAt) : Number.NaN;
-  const endMs = step?.endedAt ? Date.parse(step.endedAt) : Number.POSITIVE_INFINITY;
-
-  return items.filter((item) => {
-    if (item.tags?.some((itemTag) => tags.has(itemTag))) return true;
-    if (hasStepTag(item) || Number.isNaN(startMs)) return false;
-    const at = Date.parse(item.at);
-    return at >= startMs && at <= endMs;
-  });
 }
 
 export function setStepFilter(state: ViewerCoreState, stepId: string | null): void {
@@ -327,8 +315,6 @@ export function nextGapMarker(markersMs: readonly number[], currentMs: number): 
 // ---------------------------------------------------------------------------------------------
 
 export type TimelineLane = "actions" | "network" | "console" | "markers";
-export type TimelineLaneSeverity = "debug" | "info" | "warn" | "error";
-
 export type TimelineLaneMark = {
   id: string;
   lane: TimelineLane;
@@ -347,30 +333,20 @@ export const timelineLanes: readonly { lane: TimelineLane; label: string }[] = [
   { lane: "markers", label: "Markers" }
 ];
 
-function networkSeverity(payload: Extract<TimelineItem["payload"], { kind: "network" }>): TimelineLaneSeverity {
-  // A request that never completed is an error whatever its status.
-  if (payload.failureText) return "error";
-  const status = payload.status ?? 0;
-  if (status >= 500) return "error";
-  if (status >= 400) return "warn";
-  return "info";
-}
-
 function laneMarkOf(item: TimelineItem): TimelineLaneMark | null {
   const base = { id: item.id, offsetMs: Math.max(0, item.offsetMs), label: item.label };
   const payload = item.payload;
   if (payload.kind === "network") {
     // Requests from before the recording started have no place on the video's timeline.
     if (item.offsetMs < 0) return null;
-    return { ...base, lane: "network", durationMs: payload.durationMs ?? null, severity: networkSeverity(payload) };
+    return { ...base, lane: "network", durationMs: payload.durationMs ?? null, severity: timelineSeverity(item) };
   }
   // Console entries keep their level.
-  if (payload.kind === "console") return { ...base, lane: "console", durationMs: null, severity: payload.level };
+  if (payload.kind === "console") return { ...base, lane: "console", durationMs: null, severity: timelineSeverity(item) };
   // An uncaught page error reads as a console error.
-  if (payload.kind === "error") return { ...base, lane: "console", durationMs: null, severity: "error" };
+  if (payload.kind === "error") return { ...base, lane: "console", durationMs: null, severity: timelineSeverity(item) };
   if (payload.kind === "lifecycle") {
-    const severity = payload.phase === "failed" ? "error" : "info";
-    return { ...base, lane: "markers", durationMs: null, severity };
+    return { ...base, lane: "markers", durationMs: null, severity: timelineSeverity(item) };
   }
   if (payload.kind === "integration") return { ...base, lane: "actions", durationMs: payload.durationMs, severity: "info" };
   return { ...base, lane: "actions", durationMs: null, severity: "info" };

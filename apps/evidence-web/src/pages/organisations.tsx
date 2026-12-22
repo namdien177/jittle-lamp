@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import {
   Navigate,
   Outlet,
+  Link,
   useNavigate,
   useOutletContext,
   useParams,
@@ -11,13 +12,12 @@ import {
 } from "react-router";
 import { z } from "zod/v4";
 import {
-  ArrowLeft,
   Building2,
   ChevronLeft,
   ChevronRight,
   Copy,
   KeyRound,
-  LogOut,
+  Mail,
   Pencil,
   Plus,
   Search,
@@ -36,11 +36,12 @@ import {
   type ApiJoinRequest,
   type ApiMember,
   type ApiOrgSummary,
+  type ApiOrganizationRole,
   type FetchToken,
   type OrganizationPermission,
   type OrganizationRoleKey,
 } from "../api";
-import { PageBody, PageHeader, PageTabs } from "../components/page";
+import { SettingsLayout, SettingsSection, SettingsSections } from "../components/page";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Card } from "../components/ui/card";
@@ -52,6 +53,8 @@ import { ConfirmDialog, SimpleDialog } from "../components/ui/dialog";
 import { EmptyState } from "../components/ui/empty";
 import { Skeleton } from "../components/ui/skeleton";
 import { cn } from "../lib/cn";
+import { PersonAvatar } from "../library/recording-bits";
+import { ErrorNote, Toggle } from "../test-cases/admin-ui";
 import { groupPermissions, permissionInfo } from "./organisation-permissions";
 import {
   Table,
@@ -187,17 +190,44 @@ function evidenceMethodLabel(method: string): string {
   return method.replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function MemberStatsChart({ members }: { members: ApiMember[] }): React.JSX.Element {
+function RecordingSources({ members }: { members: ApiMember[] }): React.JSX.Element | null {
   const methods = new Map<string, number>();
   for (const member of members) for (const method of member.evidenceMethods) methods.set(method, (methods.get(method) ?? 0) + member.evidenceCount);
   const rows = [...methods.entries()].sort((a, b) => b[1] - a[1]);
-  const totalEvidence = members.reduce((sum, member) => sum + member.evidenceCount, 0);
-  const totalComments = members.reduce((sum, member) => sum + member.commentCount, 0);
   const max = Math.max(1, ...rows.map(([, count]) => count));
-  return <div className="grid gap-3 border-b border-border p-3 sm:grid-cols-[auto_1fr]">
-    <div className="flex gap-4 text-sm"><span><strong>{totalEvidence.toLocaleString()}</strong> evidences</span><span><strong>{totalComments.toLocaleString()}</strong> discussions</span></div>
-    <div className="grid gap-1.5" aria-label="Evidence recorded by method">{rows.length ? rows.map(([method, count]) => <div key={method} className="flex items-center gap-2 text-xs"><span className="w-28 truncate text-muted-foreground">{evidenceMethodLabel(method)}</span><span className="h-2 flex-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary" style={{ width: `${(count / max) * 100}%` }} /></span><span className="w-10 text-right tabular-nums">{count}</span></div>) : <span className="text-xs text-muted-foreground">No evidence recorded on this page.</span>}</div>
-  </div>;
+  if (rows.length === 0) return null;
+  return (
+    <SettingsSection title="How they record" description="Recordings of the members on this page, by where they came from.">
+      <ul className="grid gap-2.5">
+        {rows.map(([method, count]) => (
+          <li key={method} className="flex items-center gap-3 text-sm">
+            <span className="w-32 truncate">{evidenceMethodLabel(method)}</span>
+            <span aria-hidden className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-foreground/40" style={{ width: `${(count / max) * 100}%` }} />
+            </span>
+            <span className="w-12 text-right tabular-nums text-muted-foreground">{count.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
+    </SettingsSection>
+  );
+}
+
+function PagerButtons(props: { page: number; hasNext: boolean; onPage: (page: number) => void }): React.JSX.Element {
+  return (
+    <span className="flex items-center gap-1">
+      <Hint label="Previous page">
+        <Button variant="ghost" size="icon-sm" aria-label="Previous page" disabled={props.page <= 1} onClick={() => props.onPage(props.page - 1)}>
+          <ChevronLeft aria-hidden />
+        </Button>
+      </Hint>
+      <Hint label="Next page">
+        <Button variant="ghost" size="icon-sm" aria-label="Next page" disabled={!props.hasNext} onClick={() => props.onPage(props.page + 1)}>
+          <ChevronRight aria-hidden />
+        </Button>
+      </Hint>
+    </span>
+  );
 }
 
 function roleLabel(role: string): string {
@@ -208,10 +238,9 @@ function roleLabel(role: string): string {
   return role;
 }
 
-function roleBadge(role: string): React.JSX.Element {
-  const variant =
-    role === "admin" ? "brand" : role === "moderator" ? "default" : "muted";
-  return <Badge variant={variant}>{roleLabel(role)}</Badge>;
+/** The role as plain text: a coloured badge on every row says nothing. */
+function RoleName({ role }: { role: string }): React.JSX.Element {
+  return <span className="text-sm text-muted-foreground">{roleLabel(role)}</span>;
 }
 
 function getInviteUrl(code: string): string {
@@ -268,131 +297,63 @@ export function OrganisationsListPage(): React.JSX.Element {
 
   const activate = async (id: string): Promise<void> => {
     await selectActiveOrganization.mutateAsync(id);
-    toast.success("Active workspace changed");
+    toast.success("Organisation switched");
   };
 
   return (
-    <>
-      <PageHeader
-        eyebrow="Organisation"
+    <SettingsLayout>
+      <SettingsSection
         title="Organisations"
-        description="Workspaces you belong to. The active organisation receives new uploads and is always listed first."
+        description="New recordings go to the active organisation. Everyone in it can open them."
+        bodyClassName="p-0"
         actions={
           <>
-            <Button variant="outline" onClick={() => setShowAccept(true)}>
+            <div className="w-36">
+              <SimpleSelect ariaLabel="Order organisations" size="sm" options={sortOptions} value={sort} onValueChange={setSort} />
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setShowAccept(true)}>
               <KeyRound aria-hidden />
               Accept invite
             </Button>
-            <Button onClick={() => setShowCreate(true)}>
+            <Button size="sm" onClick={() => setShowCreate(true)}>
               <Plus aria-hidden />
               Create
             </Button>
           </>
         }
-      />
-      <PageBody>
-        {error ? (
-          <div className="rounded-md border border-destructive/40 bg-destructive/12 px-3 py-2 text-base text-destructive">
-            {error}
+      >
+        <ErrorNote error={error} className="m-3" />
+        {loading ? (
+          <div className="grid gap-2 p-4">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
           </div>
-        ) : null}
-        <div className="flex items-center justify-between gap-3">
-          <span className=" text-muted-foreground">
-            {orgs.length} organisation{orgs.length === 1 ? "" : "s"}
-          </span>
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <span>Order by</span>
-            <div className="w-40">
-              <SimpleSelect
-                ariaLabel="Order organisations"
-                size="sm"
-                options={sortOptions}
-                value={sort}
-                onValueChange={setSort}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="grid gap-3">
-          {loading ? (
-            <div className="space-y-2">
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-12 w-full" />
-              ))}
-            </div>
-          ) : ordered.length === 0 ? (
-            <EmptyState
-              className="m-2 border-0"
-              icon={<Building2 aria-hidden />}
-              title="No organisations yet"
-              description="Create a workspace or accept an invitation to collaborate on evidence."
-            />
-          ) : (
-            ordered.map((org) => (
-              <article
+        ) : ordered.length === 0 ? (
+          <EmptyState
+            className="border-0"
+            icon={<Building2 aria-hidden />}
+            title="No organisations yet"
+            description="Create one, or accept an invitation to join your team's."
+          />
+        ) : (
+          <ul className="divide-y divide-border">
+            {ordered.map((org) => (
+              <OrganisationRow
                 key={org.id}
-                className={cn(
-                  "jl-row-card flex cursor-pointer flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between",
-                  org.id === activeOrgId && "border-primary ring-2 ring-primary/30",
-                )}
-                role="link"
-                tabIndex={0}
-                onClick={() => navigate(`/organisations/${org.id}`)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    navigate(`/organisations/${org.id}`);
-                  }
-                }}
-                aria-label={`Open ${org.name}`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-11 shrink-0 place-items-center rounded-md bg-secondary text-primary">
-                    <Building2 className="size-5" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate font-display text-base font-bold text-foreground">
-                        {org.name}
-                      </h2>
-                      {org.id === activeOrgId ? (
-                        <Badge variant="brand">Active</Badge>
-                      ) : null}
-                      {roleBadge(org.role)}
-                    </div>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {org.isPersonal ? "Personal workspace" : "Organisation workspace"} · {org.memberCount} member{org.memberCount === 1 ? "" : "s"} · {org.evidenceCount.toLocaleString()} evidences · {org.commentCount.toLocaleString()} discussions
-                    </p>
-                    <div className="mt-2 flex h-1.5 max-w-xs gap-1" aria-label="Evidence and discussion activity">
-                      <span className="rounded-full bg-primary" style={{ width: `${Math.max(8, Math.min(92, org.evidenceCount / Math.max(org.evidenceCount + org.commentCount, 1) * 100))}%` }} />
-                      <span className="rounded-full bg-secondary" style={{ width: `${Math.max(8, Math.min(92, org.commentCount / Math.max(org.evidenceCount + org.commentCount, 1) * 100))}%` }} />
-                    </div>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Button
-                    variant={org.id === activeOrgId ? "ghost" : "secondary"}
-                    size="sm"
-                    disabled={busy || org.id === activeOrgId}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void activate(org.id).catch((err) =>
-                        toast.error(
-                          "Unable to change active organisation",
-                          err instanceof Error ? err.message : undefined,
-                        ),
-                      );
-                    }}
-                  >
-                    {org.id === activeOrgId ? "Active" : "Set active"}
-                  </Button>
-                </div>
-              </article>
-            ))
-          )}
-        </div>
-      </PageBody>
+                org={org}
+                isActive={org.id === activeOrgId}
+                isBusy={busy}
+                onActivate={() =>
+                  void activate(org.id).catch((err) =>
+                    toast.error("Could not switch organisation", err instanceof Error ? err.message : undefined),
+                  )
+                }
+              />
+            ))}
+          </ul>
+        )}
+      </SettingsSection>
 
       {showCreate ? (
         <CreateOrganizationDialog
@@ -412,7 +373,41 @@ export function OrganisationsListPage(): React.JSX.Element {
           }}
         />
       ) : null}
-    </>
+    </SettingsLayout>
+  );
+}
+
+function OrganisationRow(props: { org: ApiOrgSummary; isActive: boolean; isBusy: boolean; onActivate: () => void }): React.JSX.Element {
+  const { org } = props;
+  const facts = [
+    `${org.memberCount.toLocaleString()} member${org.memberCount === 1 ? "" : "s"}`,
+    `${org.evidenceCount.toLocaleString()} recording${org.evidenceCount === 1 ? "" : "s"}`,
+    `${org.commentCount.toLocaleString()} comment${org.commentCount === 1 ? "" : "s"}`,
+  ];
+  return (
+    <li className="relative flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/60">
+      <PersonAvatar name={org.name} className="size-9 rounded-md text-xs" />
+      <div className="min-w-0 flex-1">
+        {/* The link covers the row; the button sits above it. */}
+        <Link to={`/organisations/${org.id}`} className="truncate font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring">
+          {org.name}
+        </Link>
+        <p className="truncate text-sm text-muted-foreground">
+          {org.isPersonal ? "Personal, " : ""}
+          {facts.join(", ")}
+        </p>
+      </div>
+      <span className="hidden sm:inline">
+        <RoleName role={org.role} />
+      </span>
+      {props.isActive ? (
+        <Badge variant="brand">Active</Badge>
+      ) : (
+        <Button variant="outline" size="sm" className="relative" disabled={props.isBusy} onClick={props.onActivate}>
+          Switch to it
+        </Button>
+      )}
+    </li>
   );
 }
 
@@ -430,7 +425,6 @@ type OrgOutletContext = {
 
 export function OrganisationDetailLayout(): React.JSX.Element {
   const { orgId = "" } = useParams();
-  const navigate = useNavigate();
   const profileQuery = useAccountProfile();
   const orgsQuery = useOrganizations();
   const [error, setError] = useState<string | null>(null);
@@ -461,53 +455,38 @@ export function OrganisationDetailLayout(): React.JSX.Element {
     setError,
   };
 
-  const base = `/organisations/${orgId}`;
-
   return (
-    <>
-      <PageHeader
-        eyebrow={
-          <button
-            type="button"
-            onClick={() => navigate("/organisations")}
-            className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden />
-            Organisations
-          </button>
+    <SettingsLayout>
+      <InactiveOrganisationNotice org={org} activeOrgId={activeOrgId} />
+      <ErrorNote error={error ?? queryError} className="mb-5" />
+      <Outlet context={context} />
+    </SettingsLayout>
+  );
+}
+
+/** These settings can be about another organisation than the one whose recordings are open. */
+function InactiveOrganisationNotice(props: { org: ApiOrgSummary | null; activeOrgId: string | null }): React.JSX.Element | null {
+  const { org, activeOrgId } = props;
+  const toast = useToast();
+  const selectActiveOrganization = useSelectActiveOrganization();
+  if (!org || !activeOrgId || org.id === activeOrgId) return null;
+  return (
+    <div role="note" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-4 py-2.5 text-sm">
+      <span>These are the settings of {org.name}. You are working in another organisation.</span>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={selectActiveOrganization.isPending}
+        onClick={() =>
+          selectActiveOrganization.mutate(org.id, {
+            onSuccess: () => toast.success(`Switched to ${org.name}`),
+            onError: (err) => toast.error("Could not switch organisation", err.message),
+          })
         }
-        title={org?.name ?? "Organisation"}
-        description={
-          org
-            ? `${org.memberCount} member${org.memberCount === 1 ? "" : "s"} · your role is ${org.role}`
-            : "Loading organisation…"
-        }
-        actions={
-          org?.id === activeOrgId ? (
-            <Badge variant="brand">Active workspace</Badge>
-          ) : undefined
-        }
-      />
-      <PageBody>
-        <PageTabs
-          items={[
-            { to: base, label: "Members", end: true },
-            { to: `${base}/roles`, label: "Roles" },
-            { to: `${base}/invitations`, label: "Invitations" },
-            { to: `${base}/activity`, label: "Activity" },
-            { to: `${base}/evidences`, label: "Evidences" },
-            { to: `${base}/storage`, label: "Storage" },
-            { to: `${base}/options`, label: "Options" },
-          ]}
-        />
-        {error || queryError ? (
-          <div className="rounded-md border border-destructive/40 bg-destructive/12 px-3 py-2 text-base text-destructive">
-            {error ?? queryError}
-          </div>
-        ) : null}
-        <Outlet context={context} />
-      </PageBody>
-    </>
+      >
+        Switch to {org.name}
+      </Button>
+    </div>
   );
 }
 
@@ -522,6 +501,8 @@ export function OrgMembersTab(): React.JSX.Element {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [page, setPage] = useState(1);
+  const [removing, setRemoving] = useState<ApiMember | null>(null);
+  const localUserId = useAccountProfile().data?.localUserId;
   const trimmedSearch = search.trim();
   const membersQuery = useOrganizationMembers(ctx.orgId, {
     role: roleFilter,
@@ -569,172 +550,153 @@ export function OrgMembersTab(): React.JSX.Element {
     });
   };
 
+  const hasGuests = result.members.some((member) => member.guestExpiresAt);
+  const columns = 5 + (hasGuests ? 1 : 0) + (ctx.canAdmin ? 1 : 0);
+
   return (
-    <Card className="overflow-hidden p-0">
-      <div className="flex flex-col gap-2 border-b border-border p-3 sm:flex-row">
-        <div className="relative flex-1">
-          <Search
-            aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            value={search}
-            placeholder="Search members"
-            className="pl-9"
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.currentTarget.value);
-            }}
-          />
-        </div>
-        <div className="w-full sm:w-44">
-          <SimpleSelect
-            ariaLabel="Filter members by role"
-            options={roleFilterOptions}
-            value={roleFilter}
-            onValueChange={(v) => {
-              setPage(1);
-              setRoleFilter(v);
-            }}
-          />
-        </div>
-      </div>
-      {memberError ? (
-        <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-base text-destructive">
-          {memberError}
-        </div>
-      ) : null}
-      <MemberStatsChart members={result.members} />
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>User</TableHead>
-            <TableHead className="hidden sm:table-cell">Role</TableHead>
-            <TableHead className="hidden md:table-cell">Evidences</TableHead>
-            <TableHead className="hidden md:table-cell">Discussions</TableHead>
-            <TableHead className="hidden md:table-cell">Joined</TableHead>
-            <TableHead className="hidden lg:table-cell">Expiration</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {loading
-            ? [0, 1, 2].map((i) => (
-                <TableRow key={i}>
-                  <TableCell colSpan={7}>
-                    <Skeleton className="h-10 w-full" />
-                  </TableCell>
-                </TableRow>
-              ))
-            : result.members.map((member) => {
-                const editable = ctx.canAdmin;
-                return (
-                  <TableRow key={member.membershipId}>
-                    <TableCell>
-                      <span className="block font-medium text-foreground">
-                        {memberName(member)}
-                      </span>
-                      <span className="block text-muted-foreground">
-                        {member.email ?? "No email"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      {roleBadge(member.role)}
-                    </TableCell>
-                    <TableCell className="hidden text-base text-muted-foreground md:table-cell">{member.evidenceCount.toLocaleString()}</TableCell>
-                    <TableCell className="hidden text-base text-muted-foreground md:table-cell">{member.commentCount.toLocaleString()}</TableCell>
-                    <TableCell className="hidden text-base text-muted-foreground md:table-cell">{relTime(member.joinedAt)}</TableCell>
-                    <TableCell className="hidden text-base text-muted-foreground lg:table-cell">{member.guestExpiresAt ? relTime(member.guestExpiresAt) : "N/A"}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-1.5">
-                        {editable ? (
-                          <div className="w-32">
-                            <SimpleSelect
-                              ariaLabel={`Change role for ${memberName(member)}`}
-                              size="sm"
-                              options={editableRoleOptions}
-                              value={member.role as OrganizationRoleKey}
-                              disabled={busy}
-                              onValueChange={(v) =>
-                                void updateRole(member, v).catch((err) =>
-                                  ctx.setError(
-                                    err instanceof Error
-                                      ? err.message
-                                      : "Unable to update member.",
-                                  ),
-                                )
-                              }
-                            />
-                          </div>
-                        ) : null}
-                        {editable ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void removeMember(member).catch((err) =>
-                                ctx.setError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : "Unable to remove member.",
-                                ),
-                              )
-                            }
-                          >
-                            Remove
-                          </Button>
-                        ) : null}
-                      </div>
+    <SettingsSections>
+      <SettingsSection
+        title="Members"
+        description={ctx.org ? `${ctx.org.memberCount.toLocaleString()} in ${ctx.org.name}. Your role is ${roleLabel(ctx.org.role)}.` : undefined}
+        bodyClassName="p-0"
+        actions={
+          <>
+            <span className="relative block w-52">
+              <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search}
+                aria-label="Search members"
+                placeholder="Search members"
+                className="h-7 pl-8"
+                onChange={(e) => {
+                  setPage(1);
+                  setSearch(e.currentTarget.value);
+                }}
+              />
+            </span>
+            <span className="block w-36">
+              <SimpleSelect
+                ariaLabel="Filter members by role"
+                size="sm"
+                options={roleFilterOptions}
+                value={roleFilter}
+                onValueChange={(v) => {
+                  setPage(1);
+                  setRoleFilter(v);
+                }}
+              />
+            </span>
+          </>
+        }
+      >
+        <ErrorNote error={memberError} className="m-3" />
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-4">Name</TableHead>
+              <TableHead>Role</TableHead>
+              <TableHead className="hidden text-right md:table-cell">Recordings</TableHead>
+              <TableHead className="hidden text-right md:table-cell">Comments</TableHead>
+              <TableHead className="hidden md:table-cell">Joined</TableHead>
+              {hasGuests ? <TableHead className="hidden md:table-cell">Access ends</TableHead> : null}
+              {ctx.canAdmin ? (
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading
+              ? [0, 1, 2].map((i) => (
+                  <TableRow key={i}>
+                    <TableCell colSpan={columns} className="px-4">
+                      <Skeleton className="h-9 w-full" />
                     </TableCell>
                   </TableRow>
-                );
-              })}
-          {!loading && result.members.length === 0 ? (
-            <TableRow>
-              <TableCell
-                colSpan={5}
-                className="py-8 text-center text-base text-muted-foreground"
-              >
-                No members match this filter.
-              </TableCell>
-            </TableRow>
-          ) : null}
-        </TableBody>
-      </Table>
-      <div className="flex items-center justify-between gap-3 border-t border-border p-3">
-        <span className=" text-muted-foreground">
-          {result.total} member{result.total === 1 ? "" : "s"}
-        </span>
-        <div className="flex items-center gap-2">
-          <Hint label="Previous page">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Previous page"
-              disabled={page <= 1}
-              onClick={() => setPage(page - 1)}
-            >
-              <ChevronLeft className="size-4" aria-hidden />
-            </Button>
-          </Hint>
-          <span className=" text-muted-foreground">
+                ))
+              : result.members.map((member) => (
+                  <TableRow key={member.membershipId}>
+                    <TableCell className="pl-4">
+                      <span className="flex items-center gap-3">
+                        <PersonAvatar name={memberName(member)} className="size-7" />
+                        <span className="min-w-0">
+                          <span className="block font-medium text-foreground">{memberName(member)}</span>
+                          <span className="block text-xs text-muted-foreground">{member.email ?? "No email"}</span>
+                        </span>
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      {ctx.canAdmin ? (
+                        <span className="block w-36">
+                          <SimpleSelect
+                            ariaLabel={`Change role for ${memberName(member)}`}
+                            size="sm"
+                            options={editableRoleOptions}
+                            value={member.role as OrganizationRoleKey}
+                            disabled={busy}
+                            onValueChange={(v) =>
+                              void updateRole(member, v).catch((err) => ctx.setError(err instanceof Error ? err.message : "Could not change the role."))
+                            }
+                          />
+                        </span>
+                      ) : (
+                        <RoleName role={member.role} />
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden text-right tabular-nums text-muted-foreground md:table-cell">{member.evidenceCount.toLocaleString()}</TableCell>
+                    <TableCell className="hidden text-right tabular-nums text-muted-foreground md:table-cell">{member.commentCount.toLocaleString()}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-muted-foreground md:table-cell">{relTime(member.joinedAt)}</TableCell>
+                    {hasGuests ? (
+                      <TableCell className="hidden whitespace-nowrap text-muted-foreground md:table-cell">{member.guestExpiresAt ? relTime(member.guestExpiresAt) : "Never"}</TableCell>
+                    ) : null}
+                    {ctx.canAdmin ? (
+                      <TableCell className="pr-3 text-right">
+                        {/* Nobody can remove themselves; Options has "Leave". */}
+                        {member.userId === localUserId ? (
+                          <span className="px-2.5 text-muted-foreground">You</span>
+                        ) : (
+                          <Button variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${memberName(member)}`} onClick={() => setRemoving(member)}>
+                            Remove
+                          </Button>
+                        )}
+                      </TableCell>
+                    ) : null}
+                  </TableRow>
+                ))}
+            {!loading && result.members.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={columns} className="py-10 text-center text-muted-foreground">
+                  No members match this filter.
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+        {pages > 1 ? (
+          <div className="flex items-center justify-between gap-3 border-t border-border py-2 pl-4 pr-3 text-sm text-muted-foreground">
             Page {page} of {pages}
-          </span>
-          <Hint label="Next page">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Next page"
-              disabled={page >= pages}
-              onClick={() => setPage(page + 1)}
-            >
-              <ChevronRight className="size-4" aria-hidden />
-            </Button>
-          </Hint>
-        </div>
-      </div>
-    </Card>
+            <PagerButtons page={page} hasNext={page < pages} onPage={setPage} />
+          </div>
+        ) : null}
+      </SettingsSection>
+      <RecordingSources members={result.members} />
+      <ConfirmDialog
+        open={removing !== null}
+        destructive
+        title={`Remove ${removing ? memberName(removing) : "member"}?`}
+        description="They lose access to this organisation. Their recordings stay."
+        confirmLabel="Remove"
+        busy={removeMemberMutation.isPending}
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          if (!removing) return;
+          void removeMember(removing)
+            .catch((err) => ctx.setError(err instanceof Error ? err.message : "Could not remove the member."))
+            .finally(() => setRemoving(null));
+        }}
+      />
+    </SettingsSections>
   );
 }
 
@@ -749,6 +711,7 @@ export function OrgInvitationsTab(): React.JSX.Element {
   const [createdDirectToken, setCreatedDirectToken] = useState<string | null>(
     null,
   );
+  const [deletingCode, setDeletingCode] = useState<ApiInvitationCode | null>(null);
   const invitationsQuery = useOrganizationInvitations(
     ctx.orgId,
     ctx.canReviewRequests,
@@ -913,244 +876,87 @@ export function OrgInvitationsTab(): React.JSX.Element {
   const directRoleValue = directForm.watch("role");
 
   return (
-    <div className="space-y-4">
+    <SettingsSections>
       <JoinRequestsPanel
         orgId={ctx.orgId}
         enabled={ctx.canReviewRequests}
         setError={ctx.setError}
       />
-      <Card className="p-0">
-        <div className="flex items-center justify-between gap-3 border-b border-border p-4">
-          <div>
-            <h2 className="text-base font-semibold">Invitation codes</h2>
-            <p className="text-base text-muted-foreground">
-              Reusable codes for member onboarding.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setShowDirectInvite(true)}
-              disabled={busy}
-            >
-              <Plus aria-hidden />
-              Invite email
+      <SettingsSection
+        title="Invitation codes"
+        description="Anyone with the code or its link can join with the role you choose. Up to 3 codes."
+        bodyClassName="p-0"
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowDirectInvite(true)} disabled={busy}>
+              <Mail aria-hidden />
+              Invite by email
             </Button>
-            <Button
-              onClick={() => setShowCreate(true)}
-              disabled={busy || codes.length >= 3}
-            >
+            <Button size="sm" onClick={() => setShowCreate(true)} disabled={busy || codes.length >= 3}>
               <Plus aria-hidden />
               Create code
             </Button>
-          </div>
-        </div>
-        {invitationError ? (
-          <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-base text-destructive">
-            {invitationError}
-          </div>
-        ) : null}
+          </>
+        }
+      >
+        <ErrorNote error={invitationError} className="m-3" />
         {createdCode ? (
-          <div className="m-4 space-y-2 rounded-md border border-primary/30 bg-primary/10 p-3">
-            <p className="font-mono text-xs font-semibold uppercase text-primary">
-              New static joining code
-            </p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded-md bg-muted px-2.5 py-2 font-mono text-base">
-                {createdCode}
-              </code>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void copyInvite(createdCode, "link")}
-              >
-                <Copy aria-hidden />
-                Copy link
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setCreatedCode(null)}
-              >
-                Done
-              </Button>
-            </div>
-          </div>
+          <NewInvitation title="Your new code is ready" code={createdCode} onCopyLink={() => void copyInvite(createdCode, "link")} onDone={() => setCreatedCode(null)} />
         ) : null}
         {createdDirectToken ? (
-          <div className="m-4 space-y-2 rounded-md border border-primary/30 bg-primary/10 p-3">
-            <p className="font-mono text-xs font-semibold uppercase text-primary">
-              New direct invitation token
-            </p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded-md bg-muted px-2.5 py-2 font-mono text-base">
-                {createdDirectToken}
-              </code>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void copyInvite(createdDirectToken, "link")}
-              >
-                <Copy aria-hidden />
-                Copy link
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setCreatedDirectToken(null)}
-              >
-                Done
-              </Button>
-            </div>
-          </div>
+          <NewInvitation title="Your new invitation is ready" code={createdDirectToken} onCopyLink={() => void copyInvite(createdDirectToken, "link")} onDone={() => setCreatedDirectToken(null)} />
         ) : null}
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Code</TableHead>
-              <TableHead className="hidden md:table-cell">
-                Restrictions
-              </TableHead>
-              <TableHead className="hidden lg:table-cell">Guest</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {invitationsQuery.isPending
-              ? [0, 1, 2].map((i) => (
-                  <TableRow key={i}>
-                    <TableCell colSpan={5}>
-                      <Skeleton className="h-10 w-full" />
-                    </TableCell>
-                  </TableRow>
-                ))
-              : codes.map((code) => (
-                  <TableRow key={code.id}>
-                    <TableCell>
-                      <span className="block font-medium text-foreground">
-                        {code.label}
-                      </span>
-                      <span className="block capitalize text-muted-foreground">
-                        {code.role}
-                      </span>
-                      {code.code ? (
-                        <code className="mt-1 block truncate font-mono text-sm text-muted-foreground">
-                          {code.code}
-                        </code>
-                      ) : (
-                        <span className="mt-1 block text-sm text-muted-foreground">
-                          Created before links could be shown again
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden text-base text-muted-foreground md:table-cell">
-                      {[
-                        code.hasPassword ? "password" : null,
-                        code.emailDomain ? `@${code.emailDomain}` : null,
-                        code.expiresAt
-                          ? `expires ${relTime(code.expiresAt)}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ") || "None"}
-                    </TableCell>
-                    <TableCell className="hidden text-base text-muted-foreground lg:table-cell">
-                      {code.guestExpiresAfterDays
-                        ? `${code.guestExpiresAfterDays} days`
-                        : "Permanent"}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={code.lockedAt ? "muted" : "success"}>
-                        {code.lockedAt ? "Locked" : "Active"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-1.5">
-                        {code.code ? (
-                          <>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void copyInvite(code.code ?? "", "link")}
-                            >
-                              <Copy aria-hidden />
-                              Copy link
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void copyInvite(code.code ?? "", "code")}
-                            >
-                              Copy code
-                            </Button>
-                          </>
-                        ) : null}
-                        {ctx.canReviewRequests ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() => void toggleCode(code)}
-                          >
-                            {code.lockedAt ? "Unlock" : "Lock"}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => void deleteCode(code)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-            {!invitationsQuery.isPending && codes.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={5}
-                  className="py-8 text-center text-base text-muted-foreground"
-                >
-                  No static codes yet.
-                </TableCell>
-              </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-      </Card>
+        {invitationsQuery.isPending ? (
+          <div className="grid gap-2 p-4">
+            {[0, 1].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : codes.length === 0 ? (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No codes yet. Create one to invite your team with a link.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {codes.map((code) => (
+              <InvitationCodeRow
+                key={code.id}
+                code={code}
+                isBusy={busy}
+                onCopy={(kind) => void copyInvite(code.code ?? "", kind)}
+                onToggleLock={() => void toggleCode(code)}
+                onDelete={() => setDeletingCode(code)}
+              />
+            ))}
+          </ul>
+        )}
+      </SettingsSection>
 
       {invitations.length > 0 ? (
-        <Card className="p-0">
-          <div className="border-b border-border p-4">
-            <h2 className="text-base font-semibold">Direct invitations</h2>
-          </div>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Email</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {invitations.map((invitation) => (
-                <TableRow key={invitation.id}>
-                  <TableCell className="text-base">
-                    {invitation.email}
-                  </TableCell>
-                  <TableCell>{roleBadge(invitation.role)}</TableCell>
-                  <TableCell className="text-base capitalize text-muted-foreground">
-                    {invitation.status}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
+        <SettingsSection title="Invited by email" bodyClassName="p-0">
+          <ul className="divide-y divide-border text-sm">
+            {invitations.map((invitation) => (
+              <li key={invitation.id} className="flex items-center gap-4 px-4 py-2.5">
+                <span className="min-w-0 flex-1 truncate font-medium">{invitation.email}</span>
+                <RoleName role={invitation.role} />
+                <span className="w-20 text-right capitalize text-muted-foreground">{invitation.status}</span>
+              </li>
+            ))}
+          </ul>
+        </SettingsSection>
       ) : null}
+
+      <ConfirmDialog
+        open={deletingCode !== null}
+        destructive
+        title={`Delete "${deletingCode?.label ?? "code"}"?`}
+        description="The code and its link stop working. People who already joined stay."
+        confirmLabel="Delete"
+        busy={deleteInvitationCode.isPending}
+        onCancel={() => setDeletingCode(null)}
+        onConfirm={() => {
+          if (!deletingCode) return;
+          void deleteCode(deletingCode).finally(() => setDeletingCode(null));
+        }}
+      />
 
       {showCreate ? (
         <SimpleDialog
@@ -1314,7 +1120,77 @@ export function OrgInvitationsTab(): React.JSX.Element {
           </form>
         </SimpleDialog>
       ) : null}
+    </SettingsSections>
+  );
+}
+
+function NewInvitation(props: { title: string; code: string; onCopyLink: () => void; onDone: () => void }): React.JSX.Element {
+  return (
+    <div className="grid gap-2 border-b border-border bg-primary/8 px-4 py-3">
+      <p className="text-sm font-medium">{props.title}</p>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-sm">{props.code}</code>
+        <Button size="sm" onClick={props.onCopyLink}>
+          <Copy aria-hidden />
+          Copy link
+        </Button>
+        <Button variant="ghost" size="sm" onClick={props.onDone}>
+          Done
+        </Button>
+      </div>
     </div>
+  );
+}
+
+/** What a code allows, in words: "Password, only @littlelives.com, ends in 3d". */
+function codeRules(code: ApiInvitationCode): string {
+  const rules = [
+    code.hasPassword ? "needs a password" : null,
+    code.emailDomain ? `only @${code.emailDomain}` : null,
+    code.guestExpiresAfterDays ? `access for ${code.guestExpiresAfterDays} days` : null,
+    code.expiresAt ? `code ends ${relTime(code.expiresAt)}` : null,
+  ];
+  return [`Joins as ${roleLabel(code.role)}`, ...rules.filter(Boolean)].join(", ");
+}
+
+function InvitationCodeRow(props: {
+  code: ApiInvitationCode;
+  isBusy: boolean;
+  onCopy: (kind: "link" | "code") => void;
+  onToggleLock: () => void;
+  onDelete: () => void;
+}): React.JSX.Element {
+  const { code } = props;
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+      <div className="min-w-0 flex-1 basis-64">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <span className={cn("truncate", code.lockedAt && "text-muted-foreground")}>{code.label}</span>
+          {code.lockedAt ? <Badge variant="muted">Locked</Badge> : null}
+        </p>
+        <p className="text-sm text-muted-foreground">{codeRules(code)}</p>
+        <p className="truncate font-mono text-xs text-muted-foreground">{code.code ?? "Created before links could be shown again"}</p>
+      </div>
+      <div className="flex items-center gap-1">
+        {code.code ? (
+          <>
+            <Button variant="outline" size="sm" onClick={() => props.onCopy("link")}>
+              <Copy aria-hidden />
+              Copy link
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => props.onCopy("code")}>
+              Copy code
+            </Button>
+          </>
+        ) : null}
+        <Button variant="ghost" size="sm" disabled={props.isBusy} onClick={props.onToggleLock}>
+          {code.lockedAt ? "Unlock" : "Lock"}
+        </Button>
+        <Button variant="ghost" size="sm" disabled={props.isBusy} onClick={props.onDelete}>
+          Delete
+        </Button>
+      </div>
+    </li>
   );
 }
 
@@ -1383,160 +1259,107 @@ export function OrgRolesTab(): React.JSX.Element {
     );
   }
 
+  const isAdminRole = selectedRole?.key === "admin";
+
   return (
-    <div className="space-y-4">
+    <SettingsSections>
+      <SettingsSection
+        title="Roles"
+        description={ctx.canAdmin ? "Choose a role, then what it may do. Changes save right away." : "What each role may do. Only admins can change it."}
+        bodyClassName="p-0"
+      >
+        {selectedRole ? (
+          <>
+            <div role="radiogroup" aria-label="Role" className="flex flex-wrap gap-1 border-b border-border bg-muted/40 p-1.5">
+              {roles.map((role) => (
+                <button
+                  key={role.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={role.key === selectedRole.key}
+                  onClick={() => setSelectedRoleKey(role.key)}
+                  className={cn(
+                    "flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    role.key === selectedRole.key ? "bg-background text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {role.name}
+                  <span className="font-normal tabular-nums text-muted-foreground">{role.permissions.length}</span>
+                </button>
+              ))}
+            </div>
+            {isAdminRole ? <p className="border-b border-border px-4 py-2.5 text-sm text-muted-foreground">Admins can always do everything.</p> : null}
+            {groupPermissions(permissions).map((group) => (
+              <section key={group.label} aria-label={`${group.label} permissions`} className="border-b border-border last:border-b-0">
+                <h3 className="flex items-center justify-between gap-2 px-4 pb-1 pt-4 text-sm font-semibold text-foreground">
+                  {group.label}
+                  <span className="font-normal text-muted-foreground tabular-nums">
+                    {group.permissions.filter((permission) => isAdminRole || selectedRole.permissions.includes(permission)).length} of {group.permissions.length}
+                  </span>
+                </h3>
+                <ul className="pb-2">
+                  {group.permissions.map((permission) => (
+                    <PermissionRow
+                      key={permission}
+                      permission={permission}
+                      role={selectedRole}
+                      canEdit={ctx.canAdmin}
+                      isSaving={pendingPermission?.role === selectedRole.key && pendingPermission.permission === permission}
+                      onChange={(next) =>
+                        void togglePermission(selectedRole.key, permission, next).catch((err) => ctx.setError(err instanceof Error ? err.message : "Could not change the role."))
+                      }
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </>
+        ) : (
+          <EmptyState className="border-0" icon={<KeyRound aria-hidden />} title="No roles found" description="This organisation does not have editable roles yet." />
+        )}
+      </SettingsSection>
       {ctx.org ? (
-        <Card className="flex items-center justify-between gap-4 p-4">
-          <div>
-            <h2 className="text-base font-semibold">Join approval</h2>
-            <p className="text-base text-muted-foreground">
-              Invitation links accept members immediately unless approval is
-              enabled.
-            </p>
-          </div>
-          <label className="inline-flex items-center gap-2 text-base">
-            <input
-              type="checkbox"
-              className="size-4 accent-primary"
-              checked={ctx.org.requireInvitationApproval}
-              disabled={!ctx.canAdmin || settingsBusy}
-              onChange={(event) =>
-                void settingsMutation
-                  .mutateAsync({
-                    orgId: ctx.orgId,
-                    requireInvitationApproval: event.currentTarget.checked,
-                  })
-                  .catch((err) =>
-                    ctx.setError(
-                      err instanceof Error
-                        ? err.message
-                        : "Unable to update settings.",
-                    ),
-                  )
-              }
-            />
-            Require approval
-          </label>
-        </Card>
+        <SettingsSection title="Joining">
+          <Toggle
+            label="Approve people before they join"
+            description="When this is off, an invitation link lets people in right away."
+            checked={ctx.org.requireInvitationApproval}
+            disabled={!ctx.canAdmin || settingsBusy}
+            onChange={(checked) =>
+              void settingsMutation
+                .mutateAsync({ orgId: ctx.orgId, requireInvitationApproval: checked })
+                .catch((err) => ctx.setError(err instanceof Error ? err.message : "Could not save the setting."))
+            }
+          />
+        </SettingsSection>
       ) : null}
-      <Card className="p-0">
-        <div className="grid min-h-[520px] lg:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className="border-b border-border p-3 lg:border-r lg:border-b-0">
-            <div className="px-1 pb-3">
-              <h2 className="text-base font-semibold">Roles</h2>
-              <p className="text-base text-muted-foreground">
-                Select a role to edit its permissions.
-              </p>
-            </div>
-            <div className="grid gap-2">
-              {roles.map((role) => {
-                const selected = selectedRole?.key === role.key;
-                const locked = role.key === "admin";
-                return (
-                  <button
-                    key={role.key}
-                    type="button"
-                    className={[
-                      "rounded-md border px-3 py-3 text-left transition-colors",
-                      selected
-                        ? "border-primary/60 bg-primary/10 text-foreground"
-                        : "border-border bg-card text-muted-foreground hover:border-border-strong hover:bg-muted hover:text-foreground",
-                    ].join(" ")}
-                    aria-pressed={selected}
-                    onClick={() => setSelectedRoleKey(role.key)}
-                  >
-                    <span className="flex items-center justify-between gap-3">
-                      <span className="font-medium">{role.name}</span>
-                      {roleBadge(role.key)}
-                    </span>
-                    <span className="mt-1 block text-base text-muted-foreground">
-                      {role.permissions.length} permissions enabled
-                      {locked ? " · fixed" : ""}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
+    </SettingsSections>
+  );
+}
 
-          <section className="p-4">
-            {selectedRole ? (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-                  <div>
-                    <h2 className="text-lg font-semibold">
-                      {selectedRole.name} permissions
-                    </h2>
-                    <p className="text-base text-muted-foreground">
-                      Changes are saved as soon as you toggle a permission.
-                    </p>
-                  </div>
-                  {roleBadge(selectedRole.key)}
-                </div>
-
-                {groupPermissions(permissions).map((group) => (
-                  <section key={group.label} className="space-y-2" aria-label={`${group.label} permissions`}>
-                    <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                      {group.label}
-                      <span className="font-normal text-muted-foreground tabular-nums">
-                        {group.permissions.filter((permission) => selectedRole.key === "admin" || selectedRole.permissions.includes(permission)).length}/{group.permissions.length}
-                      </span>
-                    </h3>
-                    <div className="grid gap-2 xl:grid-cols-2">
-                      {group.permissions.map((permission) => {
-                        const info = permissionInfo[permission] ?? { label: permission };
-                        const adminOnly = adminOnlyPermissions.has(permission);
-                        const checked = selectedRole.key === "admin" || (!adminOnly && selectedRole.permissions.includes(permission));
-                        const locked = selectedRole.key === "admin" || adminOnly;
-                        const pending = pendingPermission?.role === selectedRole.key && pendingPermission.permission === permission;
-                        const disabled = !ctx.canAdmin || locked || pending;
-                        const reason =
-                          selectedRole.key === "admin" ? "Admin permissions are fixed." : adminOnly ? "Admin-only permission." : !ctx.canAdmin ? "Admin access required." : null;
-                        return (
-                          <label
-                            key={permission}
-                            className={cn(
-                              "flex items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors",
-                              checked ? "border-primary/40 bg-primary/10" : "border-border bg-card",
-                              disabled ? "text-muted-foreground" : "cursor-pointer hover:border-border-strong",
-                              pending && "animate-pulse"
-                            )}
-                            aria-busy={pending}
-                          >
-                            <Checkbox
-                              className="mt-0.5"
-                              checked={checked}
-                              disabled={disabled}
-                              onCheckedChange={(next) =>
-                                void togglePermission(selectedRole.key, permission, next).catch((err) =>
-                                  ctx.setError(err instanceof Error ? err.message : "Unable to update role.")
-                                )
-                              }
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-sm font-medium text-foreground">{info.label}</span>
-                              <span className="block font-mono text-xs text-muted-foreground">{permission}</span>
-                              {info.description ? <span className="mt-0.5 block text-xs text-muted-foreground">{info.description}</span> : null}
-                              {reason ? <span className="mt-0.5 block text-xs text-muted-foreground">{reason}</span> : null}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <EmptyState
-                icon={<KeyRound aria-hidden />}
-                title="No roles found"
-                description="This organisation does not have editable roles yet."
-              />
-            )}
-          </section>
-        </div>
-      </Card>
-    </div>
+function PermissionRow(props: {
+  permission: OrganizationPermission;
+  role: ApiOrganizationRole;
+  canEdit: boolean;
+  isSaving: boolean;
+  onChange: (isAllowed: boolean) => void;
+}): React.JSX.Element {
+  const { permission, role } = props;
+  const info = permissionInfo[permission] ?? { label: permission };
+  const isAdminOnly = adminOnlyPermissions.has(permission);
+  const isAllowed = role.key === "admin" || (!isAdminOnly && role.permissions.includes(permission));
+  const isDisabled = !props.canEdit || role.key === "admin" || isAdminOnly || props.isSaving;
+  return (
+    <li>
+      <label aria-busy={props.isSaving} title={permission} className={cn("flex items-start gap-3 px-4 py-2 text-sm", !isDisabled && "cursor-pointer hover:bg-muted/60", props.isSaving && "animate-pulse")}>
+        <Checkbox className="mt-0.5" checked={isAllowed} disabled={isDisabled} onCheckedChange={props.onChange} />
+        <span className="min-w-0 flex-1">
+          <span className={isAllowed ? "text-foreground" : "text-muted-foreground"}>{info.label}</span>
+          {info.description ? <span className="block text-muted-foreground">{info.description}</span> : null}
+        </span>
+        {isAdminOnly && role.key !== "admin" ? <span className="shrink-0 text-muted-foreground">Admins only</span> : null}
+      </label>
+    </li>
   );
 }
 
@@ -1587,9 +1410,10 @@ function activityTarget(log: ApiActivityLog): string | null {
   return typeof url === "string" && url ? url : null;
 }
 
+const ACTIVITY_PAGE_SIZE = 25;
+
 export function OrgActivityTab(): React.JSX.Element {
   const ctx = useOrgContext();
-  const navigate = useNavigate();
   const [action, setAction] = useState("");
   const [userId, setUserId] = useState("");
   const membersQuery = useOrganizationMembers(ctx.orgId, { limit: 100 });
@@ -1607,7 +1431,7 @@ export function OrgActivityTab(): React.JSX.Element {
       ...(fromMs !== null && Number.isFinite(fromMs) ? { from: fromMs } : {}),
       ...(toMs !== null && Number.isFinite(toMs) ? { to: toMs } : {}),
       page,
-      limit: 25,
+      limit: ACTIVITY_PAGE_SIZE,
     },
     ctx.canReviewRequests,
   );
@@ -1623,138 +1447,101 @@ export function OrgActivityTab(): React.JSX.Element {
     );
   }
 
+  const changeFilter = (apply: () => void): void => {
+    setPage(1);
+    apply();
+  };
+
   return (
-    <Card className="overflow-hidden p-0">
-      <div className="grid gap-2 border-b border-border p-3 md:grid-cols-2 xl:grid-cols-4">
+    <SettingsSection title="Activity" description="Who did what in this organisation, newest first." bodyClassName="p-0">
+      <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2 lg:grid-cols-4">
         <SimpleSelect
           ariaLabel="Filter by action"
+          size="sm"
           options={[{ value: "", label: "All actions" }, ...activityActionValues.map((value) => ({ value, label: activityActionLabel(value) }))]}
           value={action}
-          onValueChange={(value) => {
-            setPage(1);
-            setAction(value);
-          }}
+          onValueChange={(value) => changeFilter(() => setAction(value))}
         />
         <SimpleSelect
           ariaLabel="Filter by user"
-          options={[{ value: "", label: "All users" }, ...(membersQuery.data?.members ?? []).map((member) => ({ value: member.userId, label: memberName(member) }))]}
+          size="sm"
+          options={[{ value: "", label: "Everyone" }, ...(membersQuery.data?.members ?? []).map((member) => ({ value: member.userId, label: memberName(member) }))]}
           value={userId}
-          onValueChange={(value) => {
-            setPage(1);
-            setUserId(value);
-          }}
+          onValueChange={(value) => changeFilter(() => setUserId(value))}
         />
         <Input
           type="date"
+          className="h-7"
           value={fromDate}
           aria-label="Filter activity from date"
           onChange={(event) => {
-            setPage(1);
-            setFromDate(event.currentTarget.value);
+            const { value } = event.currentTarget;
+            changeFilter(() => setFromDate(value));
           }}
         />
         <Input
           type="date"
+          className="h-7"
           value={toDate}
           aria-label="Filter activity to date"
           onChange={(event) => {
-            setPage(1);
-            setToDate(event.currentTarget.value);
+            const { value } = event.currentTarget;
+            changeFilter(() => setToDate(value));
           }}
         />
       </div>
-      {activityQuery.error instanceof Error ? (
-        <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-base text-destructive">
-          {activityQuery.error.message}
+      <ErrorNote error={activityQuery.error} className="m-3" />
+      {activityQuery.isPending ? (
+        <div className="grid gap-2 p-4">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-10 w-full" />
+          ))}
+        </div>
+      ) : (
+        <ul className="divide-y divide-border">
+          {logs.map((log) => (
+            <ActivityRow key={log.id} log={log} actor={log.actorUserId ? memberNames.get(log.actorUserId) ?? "Unknown member" : "System"} />
+          ))}
+        </ul>
+      )}
+      {!activityQuery.isPending && logs.length === 0 ? (
+        <p className="px-4 py-10 text-center text-sm text-muted-foreground">No activity matches this filter.</p>
+      ) : null}
+      {page > 1 || logs.length === ACTIVITY_PAGE_SIZE ? (
+        <div className="flex items-center justify-between gap-3 border-t border-border py-2 pl-4 pr-3 text-sm text-muted-foreground">
+          Page {page}
+          <PagerButtons page={page} hasNext={logs.length === ACTIVITY_PAGE_SIZE} onPage={setPage} />
         </div>
       ) : null}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Activity</TableHead>
-            <TableHead className="hidden md:table-cell">Action</TableHead>
-            <TableHead className="hidden lg:table-cell">IP</TableHead>
-            <TableHead className="text-right">When</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {activityQuery.isPending
-            ? [0, 1, 2].map((i) => (
-                <TableRow key={i}>
-                  <TableCell colSpan={4}>
-                    <Skeleton className="h-10 w-full" />
-                  </TableCell>
-                </TableRow>
-              ))
-            : logs.map((log) => {
-                const target = activityTarget(log);
-                return (
-                  <TableRow key={log.id}>
-                    <TableCell>
-                      <button
-                        type="button"
-                        className="text-left font-medium text-foreground hover:text-primary disabled:hover:text-foreground"
-                        disabled={!target}
-                        onClick={() => target && navigate(target)}
-                      >
-                        {log.message}
-                      </button>
-                      <span className="block truncate font-mono text-muted-foreground">
-                        {log.actorUserId ? memberNames.get(log.actorUserId) ?? "Unknown member" : "System"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-base text-muted-foreground md:table-cell">
-                      {activityActionLabel(log.action)}
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-base text-muted-foreground lg:table-cell">
-                      {log.ipAddress ?? "-"}
-                    </TableCell>
-                    <TableCell className="text-right text-base text-muted-foreground">
-                      <time dateTime={new Date(log.createdAt).toISOString()} title={new Date(log.createdAt).toLocaleString()}>
-                        {relTime(log.createdAt)}
-                      </time>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-          {!activityQuery.isPending && logs.length === 0 ? (
-            <TableRow>
-              <TableCell
-                colSpan={4}
-                className="py-8 text-center text-base text-muted-foreground"
-              >
-                No activity matches this filter.
-              </TableCell>
-            </TableRow>
-          ) : null}
-        </TableBody>
-      </Table>
-      <div className="flex items-center justify-end gap-2 border-t border-border p-3">
-        <Hint label="Previous page">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Previous page"
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          >
-            <ChevronLeft className="size-4" aria-hidden />
-          </Button>
-        </Hint>
-        <span className=" text-muted-foreground">Page {page}</span>
-        <Hint label="Next page">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Next page"
-            disabled={logs.length < 25}
-            onClick={() => setPage(page + 1)}
-          >
-            <ChevronRight className="size-4" aria-hidden />
-          </Button>
-        </Hint>
+    </SettingsSection>
+  );
+}
+
+function ActivityRow({ log, actor }: { log: ApiActivityLog; actor: string }): React.JSX.Element {
+  const target = activityTarget(log);
+  return (
+    <li className="flex items-start gap-3 px-4 py-2.5 text-sm">
+      <PersonAvatar name={actor} className="mt-0.5 size-6" />
+      <div className="min-w-0 flex-1">
+        <p className="break-words">
+          {target ? (
+            <Link to={target} className="font-medium text-foreground underline-offset-4 hover:underline">
+              {log.message}
+            </Link>
+          ) : (
+            <span className="font-medium text-foreground">{log.message}</span>
+          )}
+        </p>
+        <p className="text-muted-foreground">
+          {actor}
+          {log.ipAddress ? <span> from {log.ipAddress}</span> : null}
+        </p>
       </div>
-    </Card>
+      <span className="hidden w-48 shrink-0 truncate text-muted-foreground lg:block">{activityActionLabel(log.action)}</span>
+      <time className="w-20 shrink-0 text-right text-muted-foreground" dateTime={new Date(log.createdAt).toISOString()} title={new Date(log.createdAt).toLocaleString()}>
+        {relTime(log.createdAt)}
+      </time>
+    </li>
   );
 }
 
@@ -1784,60 +1571,31 @@ function JoinRequestsPanel(props: {
     });
   };
 
+  const answer = (request: ApiJoinRequest, decision: "approved" | "rejected"): void => {
+    void decide(request, decision).catch((err) => props.setError(err instanceof Error ? err.message : "Could not answer the request."));
+  };
+
   return (
-    <Card className="overflow-hidden p-0">
-      <div className="border-b border-border p-4">
-        <h2 className="text-base font-semibold">Join requests</h2>
-      </div>
-      <Table>
-        <TableBody>
-          {requests.map((request) => (
-            <TableRow key={request.id}>
-              <TableCell>
-                <span className="block font-medium">{request.displayName}</span>
-                <span className="block text-muted-foreground">
-                  {request.email ?? request.clerkUserId}
-                </span>
-              </TableCell>
-              <TableCell>{roleBadge(request.requestedRole)}</TableCell>
-              <TableCell className="text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={review.isPending}
-                  onClick={() =>
-                    void decide(request, "rejected").catch((err) =>
-                      props.setError(
-                        err instanceof Error
-                          ? err.message
-                          : "Unable to reject request.",
-                      ),
-                    )
-                  }
-                >
-                  Reject
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={review.isPending}
-                  onClick={() =>
-                    void decide(request, "approved").catch((err) =>
-                      props.setError(
-                        err instanceof Error
-                          ? err.message
-                          : "Unable to approve request.",
-                      ),
-                    )
-                  }
-                >
-                  Accept
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Card>
+    <SettingsSection title="Waiting to join" bodyClassName="p-0">
+      <ul className="divide-y divide-border">
+        {requests.map((request) => (
+          <li key={request.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+            <PersonAvatar name={request.displayName} className="size-7" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium">{request.displayName}</span>
+              <span className="block truncate text-muted-foreground">{request.email ?? request.clerkUserId}</span>
+            </span>
+            <RoleName role={request.requestedRole} />
+            <Button variant="ghost" size="sm" disabled={review.isPending} onClick={() => answer(request, "rejected")}>
+              Reject
+            </Button>
+            <Button size="sm" disabled={review.isPending} onClick={() => answer(request, "approved")}>
+              Accept
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </SettingsSection>
   );
 }
 
@@ -1898,115 +1656,49 @@ export function OrgEvidencesTab(): React.JSX.Element {
 
   return (
     <>
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <Card className="overflow-hidden p-0">
-          <div className="flex flex-col gap-3 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-foreground">
-                Evidence tags
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {tags.length} tag{tags.length === 1 ? "" : "s"}
-              </p>
-            </div>
-            {canManageTags ? (
-              <Button
-                size="sm"
-                onClick={() =>
-                  setEditingTag({ id: "", name: "", color: defaultTagColor })
-                }
-              >
-                <Plus aria-hidden />
-                New tag
-              </Button>
-            ) : null}
+      <SettingsSection
+        title="Recording tags"
+        description="Everyone can filter the recordings by these."
+        bodyClassName="p-0"
+        actions={
+          canManageTags ? (
+            <Button size="sm" onClick={() => setEditingTag({ id: "", name: "", color: defaultTagColor })}>
+              <Plus aria-hidden />
+              New tag
+            </Button>
+          ) : null
+        }
+      >
+        <ErrorNote error={error} className="m-3" />
+        {tagsQuery.isPending ? (
+          <div className="grid gap-2 p-4">
+            {[0, 1, 2].map((index) => (
+              <Skeleton key={index} className="h-8 w-full" />
+            ))}
           </div>
-          {error ? (
-            <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-base text-destructive">
-              {error}
-            </div>
-          ) : null}
-          {tagsQuery.isPending ? (
-            <div className="space-y-2 p-4">
-              {[0, 1, 2].map((index) => (
-                <Skeleton key={index} className="h-12 w-full" />
-              ))}
-            </div>
-          ) : tags.length === 0 ? (
-            <EmptyState
-              className="m-2 border-0"
-              icon={<Tag aria-hidden />}
-              title="No evidence tags"
-            />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Tag</TableHead>
-                  <TableHead className="hidden sm:table-cell">Color</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {tags.map((tag) => (
-                  <TableRow key={tag.id}>
-                    <TableCell>
-                      <OrgEvidenceTagPill tag={tag} />
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-sm text-muted-foreground sm:table-cell">
-                      {tag.color}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1.5">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={!canManageTags || busy}
-                          onClick={() => setEditingTag(tag)}
-                        >
-                          <Pencil aria-hidden />
-                          Edit
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={!canManageTags || busy}
-                          onClick={() => setDeletingTag(tag)}
-                        >
-                          <Trash2 aria-hidden />
-                          Delete
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
-
-        <Card className="p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-foreground">
-                Evidence settings
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Workspace defaults
-              </p>
-            </div>
-            <Badge variant="muted">Soon</Badge>
-          </div>
-          <div className="mt-4 rounded-md border border-border bg-secondary/40 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-medium text-foreground">
-                Allow discussion
-              </span>
-              <input type="checkbox" checked readOnly disabled className="size-4" />
-            </div>
-          </div>
-        </Card>
-      </div>
+        ) : tags.length === 0 ? (
+          <EmptyState className="border-0" icon={<Tag aria-hidden />} title="No tags yet" />
+        ) : (
+          <ul className="divide-y divide-border">
+            {tags.map((tag) => (
+              <li key={tag.id} className="flex items-center gap-3 py-2 pl-4 pr-3 text-sm">
+                <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />
+                <span className="min-w-0 flex-1 truncate font-medium">{tag.name}</span>
+                {canManageTags ? (
+                  <>
+                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={`Edit ${tag.name}`} onClick={() => setEditingTag(tag)}>
+                      <Pencil aria-hidden />
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={`Delete ${tag.name}`} onClick={() => setDeletingTag(tag)}>
+                      <Trash2 aria-hidden />
+                    </Button>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </SettingsSection>
       {editingTag ? (
         <EvidenceTagDialog
           tag={editingTag.id ? editingTag : null}
@@ -2020,7 +1712,7 @@ export function OrgEvidencesTab(): React.JSX.Element {
         title="Delete this tag?"
         description={
           deletingTag
-            ? `${deletingTag.name} will be removed from every evidence that uses it.`
+            ? `${deletingTag.name} will be removed from every recording that uses it.`
             : undefined
         }
         confirmLabel="Delete"
@@ -2037,21 +1729,6 @@ export function OrgEvidencesTab(): React.JSX.Element {
         onCancel={() => (deleteTag.isPending ? null : setDeletingTag(null))}
       />
     </>
-  );
-}
-
-function OrgEvidenceTagPill({ tag }: { tag: ApiEvidenceTag }): React.JSX.Element {
-  return (
-    <span
-      className="inline-flex max-w-full items-center rounded-full border px-2.5 py-1 text-xs font-semibold"
-      style={{
-        borderColor: `${tag.color}55`,
-        backgroundColor: `${tag.color}18`,
-        color: tag.color,
-      }}
-    >
-      <span className="truncate">{tag.name}</span>
-    </span>
   );
 }
 
@@ -2087,7 +1764,7 @@ function EvidenceTagDialog(props: {
       open
       onClose={props.onClose}
       size="sm"
-      title={props.tag ? "Edit evidence tag" : "New evidence tag"}
+      title={props.tag ? "Edit tag" : "New tag"}
       footer={
         <>
           <Button variant="ghost" size="sm" disabled={props.busy} onClick={props.onClose}>
@@ -2113,7 +1790,7 @@ function EvidenceTagDialog(props: {
         <Field label="Name" error={form.formState.errors.name?.message}>
           <Input autoFocus {...form.register("name")} />
         </Field>
-        <Field label="Color" error={form.formState.errors.color?.message}>
+        <Field label="Colour" error={form.formState.errors.color?.message}>
           <div className="flex items-center gap-2">
             <input
               type="color"
@@ -2380,13 +2057,14 @@ export function OrgOptionsTab(): React.JSX.Element {
   const toast = useToast();
   const leaveOrganization = useLeaveOrganization();
   const deleteOrganization = useDeleteOrganization();
+  const [isConfirming, setConfirming] = useState(false);
   const canDeleteOrganization =
     ctx.org?.role === "admin" &&
     ctx.org.memberCount === 1 &&
     !ctx.org.isPersonal;
 
   const leave = async (): Promise<void> => {
-    if (!ctx.org || !window.confirm(`Leave ${ctx.org.name}?`)) return;
+    if (!ctx.org) return;
     try {
       await leaveOrganization.mutateAsync(ctx.org.id);
       toast.success("Left organisation");
@@ -2399,13 +2077,7 @@ export function OrgOptionsTab(): React.JSX.Element {
   };
 
   const deleteOrg = async (): Promise<void> => {
-    if (
-      !ctx.org ||
-      !window.confirm(
-        `Delete ${ctx.org.name}? This permanently removes the organisation and its workspace data.`,
-      )
-    )
-      return;
+    if (!ctx.org) return;
     try {
       await deleteOrganization.mutateAsync(ctx.org.id);
       toast.success("Organisation deleted");
@@ -2419,60 +2091,56 @@ export function OrgOptionsTab(): React.JSX.Element {
 
   if (!ctx.org) return <Skeleton className="h-24 w-full" />;
 
+  const isPending = leaveOrganization.isPending || deleteOrganization.isPending;
+  const exit = canDeleteOrganization
+    ? {
+        label: "Delete organisation",
+        description: "You are its last member, so you can delete it with all its recordings.",
+        question: `Delete ${ctx.org.name}?`,
+        consequence: "This permanently removes the organisation and everything in it. It cannot be undone.",
+        run: deleteOrg,
+      }
+    : {
+        label: "Leave organisation",
+        description: ctx.org.isPersonal ? "This is your personal organisation. You cannot leave it." : "You lose access to its recordings.",
+        question: `Leave ${ctx.org.name}?`,
+        consequence: "You lose access to its recordings until someone invites you again.",
+        run: leave,
+      };
+
   return (
-    <Card className="divide-y divide-border p-0">
-      <div className="flex items-center justify-between gap-3 p-4">
-        <div>
-          <h3 className="flex items-center gap-2 text-base font-semibold">
-            {canDeleteOrganization ? (
-              <Trash2 className="size-4 text-muted-foreground" aria-hidden />
-            ) : (
-              <LogOut className="size-4 text-muted-foreground" aria-hidden />
-            )}
-            {canDeleteOrganization
-              ? "Delete organisation"
-              : "Leave organisation"}
-          </h3>
-          <p className="text-base text-muted-foreground">
-            {canDeleteOrganization
-              ? "You are the last admin and member, so this organisation can be deleted."
-              : "Remove your membership from this organisation."}
-          </p>
-        </div>
-        <Button
-          variant="destructive"
-          disabled={
-            canDeleteOrganization
-              ? deleteOrganization.isPending
-              : leaveOrganization.isPending || ctx.org.isPersonal
-          }
-          onClick={() =>
-            canDeleteOrganization ? void deleteOrg() : void leave()
-          }
-        >
-          {canDeleteOrganization
-            ? deleteOrganization.isPending
-              ? "Deleting…"
-              : "Delete"
-            : leaveOrganization.isPending
-              ? "Leaving…"
-              : "Leave"}
-        </Button>
-      </div>
+    <SettingsSection title="Options" bodyClassName="divide-y divide-border p-0">
       {ctx.canAdmin ? (
-        <div className="flex items-center justify-between gap-3 p-4">
+        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
           <div>
-            <h3 className="text-base font-semibold">Transfer organisation</h3>
-            <p className="text-base text-muted-foreground">
-              Transfer ownership to another member before stepping away.
-            </p>
+            <h3 className="text-sm font-medium">Transfer organisation</h3>
+            <p className="text-muted-foreground">Handing it to another member is not available yet.</p>
           </div>
-          <Button variant="ghost" disabled>
+          <Button variant="outline" size="sm" disabled>
             Transfer
           </Button>
         </div>
       ) : null}
-    </Card>
+      <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+        <div>
+          <h3 className="text-sm font-medium">{exit.label}</h3>
+          <p className="text-muted-foreground">{exit.description}</p>
+        </div>
+        <Button variant="destructive" size="sm" disabled={isPending || ctx.org.isPersonal} onClick={() => setConfirming(true)}>
+          {canDeleteOrganization ? "Delete" : "Leave"}
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={isConfirming}
+        destructive
+        title={exit.question}
+        description={exit.consequence}
+        confirmLabel={canDeleteOrganization ? "Delete" : "Leave"}
+        busy={isPending}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => void exit.run().finally(() => setConfirming(false))}
+      />
+    </SettingsSection>
   );
 }
 
@@ -2505,7 +2173,7 @@ function CreateOrganizationDialog(props: {
   return (
     <SimpleDialog
       title="Create organisation"
-      description="Spin up a new workspace for your team’s evidence."
+      description="A separate place for one team's recordings, members and settings."
       onClose={props.onClose}
       size="sm"
       footer={

@@ -5,6 +5,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeft } from "lucide-react";
 
 import { cn } from "../../lib/cn";
+import { isTypingTarget } from "../../lib/typing-target";
 import { Button } from "./button";
 import { Kbd } from "./kbd";
 import { Sheet, SheetContent, SheetTitle } from "./sheet";
@@ -46,11 +47,6 @@ export function useIsMobile(): boolean {
   return isMobile;
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
 export const sidebarShortcutLabel = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘B" : "Ctrl+B";
 
 export function SidebarProvider({
@@ -73,19 +69,6 @@ export function SidebarProvider({
     else setOpen(!open);
   }, [isMobile, open, setOpen]);
 
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const chord = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b";
-      const bracket = event.key === "[" && !event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target);
-      if (!chord && !bracket) return;
-      if (bracket && document.querySelector("[role='dialog']")) return;
-      event.preventDefault();
-      toggleSidebar();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
-
   const value = React.useMemo<SidebarContextValue>(
     () => ({ state: open ? "expanded" : "collapsed", open, setOpen, openMobile, setOpenMobile, isMobile, toggleSidebar }),
     [open, setOpen, openMobile, isMobile, toggleSidebar]
@@ -106,7 +89,21 @@ export function SidebarProvider({
 }
 
 export function Sidebar({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>): React.JSX.Element {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, state, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
+
+  // Here rather than in the provider: a page without a sidebar keeps these keys for itself.
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const chord = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b";
+      const bracket = event.key === "[" && !event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target);
+      if (!chord && !bracket) return;
+      if (bracket && document.querySelector("[role='dialog']")) return;
+      event.preventDefault();
+      toggleSidebar();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleSidebar]);
 
   if (isMobile) {
     return (

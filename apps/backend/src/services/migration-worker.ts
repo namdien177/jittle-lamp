@@ -46,31 +46,42 @@ export const createMigrationWorker = (input: {
 	const workerId = input.workerId ?? crypto.randomUUID();
 	const now = input.now ?? Date.now;
 
+	const claimable = (currentTime: number) =>
+		and(
+			or(
+				inArray(organizationMigrationRuns.status, [
+					"queued",
+					"running",
+					"pause_requested",
+				]),
+				and(
+					eq(organizationMigrationRuns.status, "waiting_peer"),
+					ne(organizationMigrationRuns.stage, "manifest"),
+				),
+			),
+			or(
+				isNull(organizationMigrationRuns.nextAttemptAt),
+				lte(organizationMigrationRuns.nextAttemptAt, currentTime),
+			),
+			or(
+				isNull(organizationMigrationRuns.workerLeaseExpiresAt),
+				lt(organizationMigrationRuns.workerLeaseExpiresAt, currentTime),
+			),
+		);
+
 	const claim = async (): Promise<ClaimedMigrationRun | null> => {
+		// An idle worker must not take SQLite's write lock every second.
+		const pending = await input.db.query.organizationMigrationRuns.findFirst({
+			where: claimable(now()),
+			columns: { id: true },
+		});
+		if (!pending) return null;
+
+		// Recheck eligibility under the lease transaction in case another worker won.
 		const claimed = await input.db.transaction(async (tx) => {
 			const currentTime = now();
 			const candidate = await tx.query.organizationMigrationRuns.findFirst({
-				where: and(
-					or(
-						inArray(organizationMigrationRuns.status, [
-							"queued",
-							"running",
-							"pause_requested",
-						]),
-						and(
-							eq(organizationMigrationRuns.status, "waiting_peer"),
-							ne(organizationMigrationRuns.stage, "manifest"),
-						),
-					),
-					or(
-						isNull(organizationMigrationRuns.nextAttemptAt),
-						lte(organizationMigrationRuns.nextAttemptAt, currentTime),
-					),
-					or(
-						isNull(organizationMigrationRuns.workerLeaseExpiresAt),
-						lt(organizationMigrationRuns.workerLeaseExpiresAt, currentTime),
-					),
-				),
+				where: claimable(currentTime),
 				orderBy: (runs, { asc }) => [asc(runs.createdAt)],
 			});
 			if (!candidate) return null;
