@@ -14,6 +14,7 @@ import {
   HardDrive,
   KeyRound,
   Mail,
+  MessageSquare,
   NotebookPen,
   Server,
   ShieldCheck,
@@ -76,7 +77,8 @@ const testingDestinations: readonly Destination[] = [
   { to: `${testingSettingsBase}/runner-pools`, label: "Runner pools", icon: Server },
   { to: `${testingSettingsBase}/test-runs`, label: "Run limits", icon: Gauge },
   { to: `${testingSettingsBase}/notifications`, label: "Notifications", icon: Bell },
-  { to: `${testingSettingsBase}/webhooks`, label: "Webhooks", icon: Webhook }
+  { to: `${testingSettingsBase}/webhooks`, label: "Webhooks", icon: Webhook },
+  { to: `${testingSettingsBase}/slack`, label: "Slack previews", icon: MessageSquare, keywords: "links cards workspace" }
 ];
 
 function organisationDestinations(orgId: string): Destination[] {

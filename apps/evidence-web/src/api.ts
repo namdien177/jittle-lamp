@@ -629,6 +629,13 @@ export const api = {
       signal ? { signal } : undefined
     ),
 
+	// The Slack player: the signed link from Slack is the only credential (no Clerk session).
+	loadSlackPlayerPlayback: (token: string, signal?: AbortSignal) =>
+		publicFetch<EvidencePlayback>(
+			`/integrations/slack/embeds/playback?token=${encodeURIComponent(token)}`,
+			{ signal: signal ?? null },
+		),
+
 	loadEvidence: (getToken: FetchToken, evidenceId: string, orgId?: string) =>
 		authedFetch<ApiEvidenceResponse>(
 			getToken,

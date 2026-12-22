@@ -23,6 +23,7 @@ import {
 	getRequestIpAddress,
 	recordOrganizationActivity,
 } from "../services/organization-activity";
+import { findActiveShareLink, hashShareToken } from "../services/share-links";
 import type { BackendDb } from "../services/user-provisioning";
 import {
 	createWindowLimiter,
@@ -104,16 +105,6 @@ const shareLinkSummarySchema = t.Object({
 const listShareLinksResponseSchema = t.Object({
 	shareLinks: t.Array(shareLinkSummarySchema),
 });
-
-const hashToken = async (token: string): Promise<string> => {
-	const digest = await crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(token),
-	);
-	return Array.from(new Uint8Array(digest))
-		.map((value) => value.toString(16).padStart(2, "0"))
-		.join("");
-};
 
 const readShareLinkScope = (scopeType: string): "internal" | "public" =>
 	scopeType === "public" ? "public" : "internal";
@@ -233,7 +224,7 @@ export const createShareLinkRoutes = (auth: ClerkAuthPlugin) =>
 						const expiresInMs = body.expiresInMs ?? 0;
 						const expiresAt =
 							expiresInMs === 0 ? PERMANENT_EXPIRY : now + expiresInMs;
-						const tokenHash = await hashToken(rawToken);
+						const tokenHash = await hashShareToken(rawToken);
 						const passwordHash = await hashSharePassword(body.password);
 
 						const [inserted] = await db
@@ -394,37 +385,10 @@ export const createShareLinkRoutes = (auth: ClerkAuthPlugin) =>
 							return createForbiddenPayload(requestId);
 						}
 
-						const tokenHash = await hashToken(params.locator);
 						const evidencePolicy = createEvidencePolicy();
-						const shareLink = await db.query.shareLinks.findFirst({
-							where: and(
-								or(
-									eq(shareLinks.slug, params.locator),
-									eq(shareLinks.tokenHash, tokenHash),
-								),
-								or(
-									eq(shareLinks.expiresAt, PERMANENT_EXPIRY),
-									gt(shareLinks.expiresAt, Date.now()),
-								),
-								isNull(shareLinks.revokedAt),
-							),
-							columns: {
-								id: true,
-								slug: true,
-								evidenceId: true,
-								orgId: true,
-								teamId: true,
-								expiresAt: true,
-								revokedAt: true,
-							},
-							with: {
-								evidence: {
-									columns: { deletedAt: true },
-								},
-							},
-						});
+						const shareLink = await findActiveShareLink(db, params.locator);
 
-						if (!shareLink || shareLink.evidence.deletedAt !== null) {
+						if (!shareLink) {
 							set.status = 404;
 							return createApiError(
 								requestId,

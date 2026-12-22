@@ -74,7 +74,11 @@ const { app } = createApp(
     LOG_LEVEL: "error",
     WEB_APP_ORIGIN: web.url.origin,
     JITTLE_LAMP_WEB_ORIGIN: web.url.origin,
-    JITTLE_LAMP_API_ORIGIN: apiOrigin
+    JITTLE_LAMP_API_ORIGIN: apiOrigin,
+    // Made up: enough for the Slack pages to open, never sent to Slack.
+    SLACK_CLIENT_ID: "test-client",
+    SLACK_CLIENT_SECRET: "test-client-secret",
+    SLACK_SIGNING_SECRET: "test-signing-secret"
   },
   // Stands in for ffmpeg: the recording is kept as it was uploaded.
   { videoNormalizer: async ({ payload }) => ({ payload, mimeType: "video/mp4" }) }

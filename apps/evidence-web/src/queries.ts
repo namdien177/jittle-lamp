@@ -1181,8 +1181,9 @@ async function fetchRemoteEvidence(
 	};
 }
 
-// Reads the recording and archive behind signed playback links into a viewer session.
-async function loadPlaybackSession(input: {
+// Reads the recording and archive behind signed playback links into a viewer session. Also used
+// by the Slack player (pages/slack-embed.tsx).
+export async function loadPlaybackSession(input: {
 	playback: EvidencePlayback;
 	shareSlug: string | null;
 	orgId: string | undefined;

@@ -51,6 +51,7 @@ export const testKeys = {
   notificationSubscriptions: (orgId: Org) => [...config(orgId), "notification-subscriptions"] as const,
   notificationChannels: (orgId: Org) => [...config(orgId), "notification-channels"] as const,
   webhooks: (orgId: Org) => [...config(orgId), "webhooks"] as const,
+  slackInstallations: (orgId: Org) => [...config(orgId), "slack-installations"] as const,
   webhookDeliveries: (orgId: Org, endpointId: string) => [...config(orgId), "webhook-deliveries", endpointId] as const,
   agentNotes: (orgId: Org) => [...config(orgId), "agent-notes"] as const,
   suites: (orgId: Org) => [...cases(orgId), "suites"] as const,

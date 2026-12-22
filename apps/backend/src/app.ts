@@ -28,6 +28,7 @@ import {
 	createPublicShareLinkRoutes,
 	createShareLinkRoutes,
 } from "./routes/share-links";
+import { createSlackRoutes } from "./routes/slack";
 import { createTestCaseRoutes } from "./routes/test-cases";
 import { createTestConfigRoutes } from "./routes/test-config";
 import { createTestLiveRoutes } from "./routes/test-live";
@@ -291,6 +292,7 @@ export const createApp = (
 			}),
 		)
 		.use(createNotificationRoutes(auth))
+		.use(createSlackRoutes(auth, { fetchImpl: dependencies.fetch ?? fetch }))
 		.use(createProtectedRoutes(auth));
 
 	if (artifactStorage.mode === "memory" && devArtifactReadEnabled(runtime)) {

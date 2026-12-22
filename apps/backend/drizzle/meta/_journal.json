@@ -309,6 +309,13 @@
       "when": 1796807505389,
       "tag": "0043_share_link_password",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1797940746762,
+      "tag": "0044_slack_work_object_unfurls",
+      "breakpoints": true
     }
   ]
 }

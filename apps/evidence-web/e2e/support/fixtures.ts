@@ -75,6 +75,8 @@ type Fixtures = {
   mcp: McpClient;
   /** Uploads the sample recording, with any changes a test needs. */
   addRecording: (changes?: Partial<SessionArchive>) => Promise<Uploaded>;
+  /** Adds the Slack app to a workspace and gives the address Slack plays a recording from. */
+  addToSlack: (evidenceId: string) => Promise<string>;
   /** An organisation set up to run test cases, with a runner waiting for the first one. */
   runner: { password: string };
   /** A browser for someone without an account: nothing it sends says who is asking. */
@@ -117,6 +119,12 @@ export const test = base.extend<Fixtures>({
       const archive = sampleArchive(changes);
       const { evidence } = await agent.upload(archive, account.orgId);
       return { id: evidence.id, path: `/evidence/${evidence.id}`, archive };
+    });
+  },
+  addToSlack: async ({}, use, testInfo) => {
+    await use(async (evidenceId) => {
+      const { ready } = await startProgram<{ playerPath: string }>("slack", [stackDir(), testInfo.outputPath("data.db"), evidenceId]);
+      return ready.playerPath;
     });
   },
   runner: async ({ stack, account }, use, testInfo) => {

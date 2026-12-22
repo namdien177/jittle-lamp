@@ -101,6 +101,20 @@ const importCreatedSchema = z.union([
 
 const id = (value: string) => encodeURIComponent(value);
 
+const slackInstallationSchema = z.object({
+  id: z.string(),
+  teamId: z.string(),
+  teamName: z.string().nullable(),
+  createdAt: z.number()
+});
+export type SlackInstallation = z.infer<typeof slackInstallationSchema>;
+const slackInstallationsSchema = z.object({ configured: z.boolean(), installations: z.array(slackInstallationSchema) });
+export type SlackInstallationListing = z.infer<typeof slackInstallationsSchema>;
+const slackConnectPreviewSchema = z.object({
+  teamName: z.string().nullable(),
+  slackUser: z.object({ id: z.string(), name: z.string() })
+});
+
 export type EnvironmentInput = {
   name: string;
   baseUrl: string;
@@ -291,6 +305,21 @@ export const testAdminApi = {
   listWebhookDeliveries: (getToken: FetchToken, endpointId: string) =>
     request(getToken, `/test-webhooks/${id(endpointId)}/deliveries`, listOf(webhookDeliverySchema, "deliveries")),
   listSuites: (getToken: FetchToken) => request(getToken, "/test-suites", listOf(testSuiteSchema, "suites")),
+
+  // Slack previews (backend routes/slack.ts) ---------------------------------------------------
+  listSlackInstallations: (getToken: FetchToken) => request(getToken, "/integrations/slack/installations", slackInstallationsSchema),
+  authorizeSlackInstall: (getToken: FetchToken) =>
+    request(getToken, "/integrations/slack/installations/authorize", z.object({ url: z.string().url() }), json("POST", {})),
+  removeSlackInstallation: (getToken: FetchToken, installationId: string) =>
+    request(getToken, `/integrations/slack/installations/${id(installationId)}`, okSchema, { method: "DELETE" }),
+  previewSlackConnect: (getToken: FetchToken, state: string) =>
+    request(getToken, `/integrations/slack/connect?state=${id(state)}`, slackConnectPreviewSchema),
+  completeSlackInstall: (getToken: FetchToken, body: { code: string; state: string }) =>
+    request(getToken, "/integrations/slack/installations", okSchema, json("POST", body)),
+  startSlackConnect: (getToken: FetchToken, state: string) =>
+    request(getToken, "/integrations/slack/connect", z.object({ url: z.string().url() }), json("POST", { state })),
+  completeSlackConnect: (getToken: FetchToken, body: { code: string; state: string }) =>
+    request(getToken, "/integrations/slack/connect/complete", okSchema, json("POST", body)),
 
   // Agent notes (organisation memory for the agent) ------------------------------------------
   getAgentNotes: (getToken: FetchToken) => request(getToken, "/test-agent-notes", agentNotesSchema),

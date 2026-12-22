@@ -1,0 +1,50 @@
+{
+  "display_information": {
+    "name": "Jittle Lamp",
+    "description": "Previews of Jittle Lamp evidence links, checked against each person's own access.",
+    "background_color": "#111827"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "Jittle Lamp",
+      "always_online": false
+    },
+    "unfurl_domains": [
+      "jittlelamp.dev"
+    ]
+  },
+  "oauth_config": {
+    "redirect_urls": [
+      "https://jittlelamp.dev/test-cases/settings/slack",
+      "https://jittlelamp.dev/integrations/slack/connect"
+    ],
+    "scopes": {
+      "bot": [
+        "links:read",
+        "links:write",
+        "users:read"
+      ],
+      "user": [
+        "openid"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://api.jittlelamp.dev/integrations/slack/events",
+      "bot_events": [
+        "link_shared",
+        "entity_details_requested",
+        "app_uninstalled",
+        "tokens_revoked"
+      ]
+    },
+    "interactivity": {
+      "is_enabled": true,
+      "request_url": "https://api.jittlelamp.dev/integrations/slack/interactions"
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

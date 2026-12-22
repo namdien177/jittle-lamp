@@ -1,5 +1,6 @@
-import { momentsOf } from "./support/evidence";
+import { momentsOf, secondsOf } from "./support/evidence";
 import { expect, readClipboard, test } from "./support/fixtures";
+import { RECORDED } from "./support/record-class-app";
 import { Viewer } from "./support/viewer";
 
 const PASSWORD = "a password for this test";
@@ -57,5 +58,24 @@ test("a members link opens for members and for nobody else", async ({ page, visi
   await Viewer.open(page, link);
   await visitor.goto(link);
   await visitor.waitForLoadState("networkidle");
+  await expect(visitor.locator("video")).toHaveCount(0);
+});
+
+test("Slack plays a recording to a connected person, until it is deleted", async ({ page, visitor, account, addRecording, addToSlack }) => {
+  const recording = await addRecording();
+  const playerPath = await addToSlack(recording.id);
+
+  // Slack shows the player in a frame that is not signed in to Jittle Lamp.
+  const player = await Viewer.open(visitor, playerPath);
+  await player.row("POST /classes 500").click();
+  await expect(player.details).toContainText("CAPACITY_MISSING");
+  await player.expectTime(secondsOf(recording.archive, RECORDED.failedSave));
+
+  await page.goto("/test-cases/settings/slack");
+  await expect(page.getByRole("list", { name: "Slack workspaces" })).toContainText("Fernwood");
+
+  await account.call("DELETE", `/evidences/${recording.id}`);
+  await visitor.goto(playerPath);
+  await expect(visitor.getByRole("heading", { name: "Unable to play evidence" })).toBeVisible();
   await expect(visitor.locator("video")).toHaveCount(0);
 });

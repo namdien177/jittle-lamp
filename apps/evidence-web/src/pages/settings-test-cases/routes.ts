@@ -21,6 +21,7 @@ export const testingSettingsRoute: RouteObject = {
     { path: "test-runs", lazy: async () => ({ Component: (await import("./test-runs")).SettingsTestRunsPage }) },
     { path: "notifications", lazy: async () => ({ Component: (await import("./notifications")).SettingsTestNotificationsPage }) },
     { path: "webhooks", lazy: async () => ({ Component: (await import("./webhooks")).SettingsTestWebhooksPage }) },
+    { path: "slack", lazy: async () => ({ Component: (await import("./slack")).SettingsSlackPreviewsPage }) },
     { path: "agent-notes", lazy: async () => ({ Component: (await import("./agent-notes")).SettingsTestAgentNotesPage }) }
   ]
 };

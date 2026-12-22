@@ -154,6 +154,29 @@ export const createEvidencePolicy = (deps: EvidencePolicyDeps = {}) => {
 
 			return authorizeTeamAction(teamPolicyAdapter, "share", context);
 		},
+		// Playback needs both: the web viewer's /evidences/:id/playback checks the same pair.
+		canPlayEvidence: async (
+			db: BackendDb,
+			context: EvidenceAccessContext,
+		): Promise<boolean> => {
+			const [canView, canDownload] = await Promise.all([
+				memberHasPermission(
+					db,
+					context.organizationId,
+					context.userId,
+					"evidence.view",
+				),
+				memberHasPermission(
+					db,
+					context.organizationId,
+					context.userId,
+					"evidence.download",
+				),
+			]);
+			// The role cannot view the evidence or open its recording.
+			if (!canView || !canDownload) return false;
+			return authorizeTeamAction(teamPolicyAdapter, "view", context);
+		},
 		canMoveEvidence: async (
 			db: BackendDb,
 			context: EvidenceMoveContext,

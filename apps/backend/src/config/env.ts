@@ -92,6 +92,11 @@ const envSchema = z
 		JL_SECRETS_MASTER_KEY: optionalNonEmptyString,
 		// The previous master key while data keys are re-wrapped after a master key rotation.
 		JL_SECRETS_MASTER_KEY_PREVIOUS: optionalNonEmptyString,
+		// The Slack app that unfurls evidence links as Work Objects (routes/slack.ts). All three
+		// come from the app's Basic Information page; without them the Slack routes answer 503.
+		SLACK_CLIENT_ID: optionalNonEmptyString,
+		SLACK_CLIENT_SECRET: optionalNonEmptyString,
+		SLACK_SIGNING_SECRET: optionalNonEmptyString,
 	})
 	.superRefine((env, ctx) => {
 		for (const key of [

@@ -59,6 +59,7 @@ const PAGES: Record<string, string | null> = {
   "/test-cases/import": "Import",
   "/test-cases/settings/variables": "Variables",
   "/test-cases/settings/webhooks": "Webhooks",
+  "/test-cases/settings/slack": "Slack previews",
   "/documents": null,
   "/organisations": "Organisations",
   "/organisations/:org": "Members",

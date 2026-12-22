@@ -11,6 +11,7 @@ import {
 	notificationChannels,
 	organizationDataKeys,
 	organizationStorages,
+	slackInstallations,
 	testCredentials,
 	webhookEndpoints,
 } from "../db/schema";
@@ -27,6 +28,10 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const KEY_BYTES = 32;
 const ENVELOPE_VERSION = "v1";
+
+// Secret subject kind of slack_installations.bot_token_enc. The subject id is the Slack team id,
+// which never changes for a row, so concurrent installs and rotations cannot mismatch it.
+export const SLACK_INSTALLATION_KIND = "slack_installation";
 
 // Secret subject kind of organization_storages.credentials_enc.
 export const STORAGE_CREDENTIAL_KIND = "storage_credential";
@@ -403,6 +408,22 @@ export const createTestSecrets = (input: {
 			),
 			columns: { id: true, credentialsEnc: true },
 		});
+		const slackRows = await db.query.slackInstallations.findMany({
+			where: eq(slackInstallations.orgId, orgId),
+			columns: { id: true, teamId: true, botTokenEnc: true },
+		});
+		const plainSlackInstallations = await Promise.all(
+			slackRows.map(async (row) => ({
+				id: row.id,
+				teamId: row.teamId,
+				previousEnc: row.botTokenEnc,
+				value: await decryptRaw(
+					orgId,
+					{ kind: SLACK_INSTALLATION_KIND, id: row.teamId },
+					row.botTokenEnc,
+				),
+			})),
+		);
 		const plainStorages = await Promise.all(
 			storages.map(async (row) => ({
 				id: row.id,
@@ -523,6 +544,24 @@ export const createTestSecrets = (input: {
 				.set({ credentialsEnc: sealed.enc, keyVersion: sealed.keyVersion })
 				.where(eq(organizationStorages.id, storage.id));
 		}
+		for (const installation of plainSlackInstallations) {
+			const sealed = await encrypt(
+				orgId,
+				{ kind: SLACK_INSTALLATION_KIND, id: installation.teamId },
+				installation.value,
+			);
+			// A reinstall meanwhile (possibly by another organisation) wrote a newer token; leave it.
+			await db
+				.update(slackInstallations)
+				.set({ botTokenEnc: sealed.enc, updatedAt: Date.now() })
+				.where(
+					and(
+						eq(slackInstallations.id, installation.id),
+						eq(slackInstallations.orgId, orgId),
+						eq(slackInstallations.botTokenEnc, installation.previousEnc),
+					),
+				);
+		}
 		await recordOrganizationActivity(db, {
 			organizationId: orgId,
 			actorUserId,
@@ -534,7 +573,8 @@ export const createTestSecrets = (input: {
 					plainCredentials.length +
 					plainEndpoints.length +
 					plainChannels.length +
-					plainStorages.length,
+					plainStorages.length +
+					plainSlackInstallations.length,
 			},
 		});
 		return {
@@ -543,7 +583,8 @@ export const createTestSecrets = (input: {
 				plainCredentials.length +
 				plainEndpoints.length +
 				plainChannels.length +
-				plainStorages.length,
+				plainStorages.length +
+				plainSlackInstallations.length,
 		};
 	};
 
@@ -615,11 +656,24 @@ export const createTestSecrets = (input: {
 		keyProvider.currentKeyId();
 	};
 
+	// Slack bot tokens are read on every unfurl Slack asks for; auditing each decrypt would flood
+	// the activity log, so the install is audited instead (routes/slack.ts).
+	const decryptSlackBotToken = (
+		installation: { orgId: string; teamId: string },
+		enc: string,
+	) =>
+		decryptRaw(
+			installation.orgId,
+			{ kind: SLACK_INSTALLATION_KIND, id: installation.teamId },
+			enc,
+		);
+
 	return {
 		encrypt,
 		decrypt,
 		decryptForSignatureCheck,
 		decryptStorageCredentials,
+		decryptSlackBotToken,
 		rotateDataKey,
 		rewrapDataKeys,
 		rewrapAllDataKeys,

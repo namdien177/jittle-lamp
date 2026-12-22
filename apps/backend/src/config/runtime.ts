@@ -10,6 +10,12 @@ const defaultsByEnv: Record<
 	production: { logLevel: "info", enableOpenApi: false },
 };
 
+export type SlackAppConfig = {
+	clientId: string;
+	clientSecret: string;
+	signingSecret: string;
+};
+
 export type RuntimeConfig = {
 	host: string;
 	port: number;
@@ -48,6 +54,7 @@ export type RuntimeConfig = {
 	devAuthEnabled: boolean;
 	secretsMasterKey: string | undefined;
 	secretsMasterKeyPrevious: string | undefined;
+	slack: SlackAppConfig | undefined;
 };
 
 const normalizeOrigin = (origin: string) => origin.replace(/\/+$/, "");
@@ -93,6 +100,22 @@ export const parseBooleanFlag = (
 		default:
 			return defaultValue;
 	}
+};
+
+// The Slack app is configured only when all three values are present.
+const readSlackAppConfig = (env: AppEnv): SlackAppConfig | undefined => {
+	if (
+		!env.SLACK_CLIENT_ID ||
+		!env.SLACK_CLIENT_SECRET ||
+		!env.SLACK_SIGNING_SECRET
+	) {
+		return undefined;
+	}
+	return {
+		clientId: env.SLACK_CLIENT_ID,
+		clientSecret: env.SLACK_CLIENT_SECRET,
+		signingSecret: env.SLACK_SIGNING_SECRET,
+	};
 };
 
 export const buildRuntimeConfig = (env: AppEnv): RuntimeConfig => {
@@ -145,5 +168,6 @@ export const buildRuntimeConfig = (env: AppEnv): RuntimeConfig => {
 		devAuthEnabled: parseBooleanFlag(env.JITTLE_LAMP_DEV_AUTH_ENABLED, false),
 		secretsMasterKey: env.JL_SECRETS_MASTER_KEY?.trim(),
 		secretsMasterKeyPrevious: env.JL_SECRETS_MASTER_KEY_PREVIOUS?.trim(),
+		slack: readSlackAppConfig(env),
 	};
 };
