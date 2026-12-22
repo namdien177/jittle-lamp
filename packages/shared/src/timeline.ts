@@ -197,7 +197,7 @@ export function filterSectionTimeline(
   return items;
 }
 
-export function findActiveIndex(items: ReadonlyArray<TimelineItem>, currentTimeMs: number): number {
+export function findActiveIndex(items: ReadonlyArray<Pick<TimelineItem, "offsetMs">>, currentTimeMs: number): number {
   // The timeline is sorted. Find the first item after the playhead, including all ties.
   let start = 0;
   let end = items.length;

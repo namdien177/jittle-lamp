@@ -28,17 +28,18 @@ export type {
   JittleRouterMode
 } from "./routing";
 
-export { getVisibleRows } from "./viewer-modal/evidence-pane";
 export { ViewerModal, buildCurl, buildViewerStepChips, getResponseBodyString } from "./viewer-modal";
 export type {
-  ViewerModalProps,
-  ViewerStepChip,
-  ViewerModalRow,
-  ViewerSource,
-  ViewerEvidenceTag,
+  RowClickModifiers,
+  ViewerContextMenuState,
   ViewerDiscussionComment,
+  ViewerEvidenceTag,
   ViewerModalFeedback,
-  ViewerContextMenuState
+  ViewerModalProps,
+  ViewerModalRow,
+  ViewerRecordingFact,
+  ViewerStepChip,
+  ViewerTab
 } from "./viewer-modal";
 
 export { seekVideo } from "./seek-video";

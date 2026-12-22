@@ -154,7 +154,7 @@ export function CaseListPane(props: {
 
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button size="sm" variant={filterCount > 0 ? "secondary" : "ghost"} className="jl-tc-press" aria-label={`Filters${filterCount > 0 ? `, ${filterCount} active` : ""}`}>
-              <Filter aria-hidden /> Filters{filterCount > 0 ? ` · ${filterCount}` : ""}
+              <Filter aria-hidden /> Filters{filterCount > 0 ? ` (${filterCount})` : ""}
             </Button>} />
           <DropdownMenuContent align="start">
             <DropdownMenuLabel>Status</DropdownMenuLabel>
@@ -388,7 +388,7 @@ export function CaseListPane(props: {
           <Kbd>j</Kbd> <Kbd>k</Kbd> move
         </span>
         <span>
-          <Kbd>x</Kbd> select · <Kbd>shift+x</Kbd> range
+          <Kbd>x</Kbd> select, <Kbd>shift+x</Kbd> range
         </span>
         <span>
           <Kbd>enter</Kbd> open

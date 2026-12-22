@@ -45,33 +45,33 @@ export function shownStepId(input: {
   return top.find((step) => step.status === "failed")?.stepId ?? top[0]?.stepId ?? null;
 }
 
-// "Step 7 of 12 · Act · replayed · 1.2 s", plus the error code when the step failed.
+// "Step 7 of 12, Act, replayed, 1.2 s", plus the error code when the step failed.
 export function stepStripMeta(step: Pick<TestRunStep, "ordinal" | "type" | "mode" | "durationMs" | "status" | "error">, total: number): string {
   const parts = [`Step ${step.ordinal} of ${total}`, typeLabel[step.type] ?? step.type];
   if (step.mode) parts.push(modeLabel[step.mode]);
   const duration = formatStepDuration(step.durationMs);
   if (duration) parts.push(duration);
   if ((step.status === "failed" || step.status === "blocked") && step.error) parts.push(step.error.code);
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 // The step column's meta per row (roadmap §3.5): how the step ran and what it produced, in words.
-// "replayed", "agent", "API · 2 requests", "query · 1 row", "3 steps · agent".
+// "replayed", "agent", "API, 2 requests", "query, 1 row", "3 steps, agent".
 export function stepRowMeta(step: Pick<TestRunStep, "type" | "mode" | "status" | "requests" | "outputs">, childCount: number): string {
   const parts: string[] = [];
   if (childCount > 0) parts.push(`${childCount} step${childCount === 1 ? "" : "s"}`);
   if (step.mode === "api-replayed" || step.mode === "api-handoff") {
     const count = step.requests?.count ?? 0;
-    parts.push(`${step.mode === "api-replayed" ? "API" : "API hand-off"} · ${count} request${count === 1 ? "" : "s"}`);
+    parts.push(`${step.mode === "api-replayed" ? "API" : "API hand-off"}, ${count} request${count === 1 ? "" : "s"}`);
   } else if (step.mode === "query") {
     const rows = queryStepView(step)?.rowCount ?? null;
-    parts.push(rows === null ? "query" : `query · ${rows} row${rows === 1 ? "" : "s"}`);
+    parts.push(rows === null ? "query" : `query, ${rows} row${rows === 1 ? "" : "s"}`);
   } else if (step.mode) {
     parts.push(modeLabel[step.mode]);
   } else if (step.status === "skipped") {
     parts.push("skipped");
   }
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 // The media box takes the pane's width at 16:9 plus the player's controls, and never more than

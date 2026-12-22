@@ -12,6 +12,23 @@ import {
 } from "@jittle-lamp/shared";
 import type { ActionMergeGroup, NetworkSubtype, SessionArchive, StepAnnotation } from "@jittle-lamp/shared";
 
+import { timelineSeverity, type TimelineLaneSeverity } from "./severity";
+
+export { timelineSeverity, type TimelineLaneSeverity } from "./severity";
+export {
+  buildActivityRows,
+  buildReproSteps,
+  deriveProblems,
+  keepProblemsWithCause,
+  problemIndexAt,
+  problemsToVisit,
+  splitRequestUrl,
+  type ActivityRow,
+  type QuietGroup,
+  type ActivitySource,
+  type ReviewProblem
+} from "./review";
+
 export type FeedbackTone = "neutral" | "success" | "error";
 export type AppPhase = "idle" | "loading" | "error" | "viewing";
 
@@ -327,8 +344,6 @@ export function nextGapMarker(markersMs: readonly number[], currentMs: number): 
 // ---------------------------------------------------------------------------------------------
 
 export type TimelineLane = "actions" | "network" | "console" | "markers";
-export type TimelineLaneSeverity = "debug" | "info" | "warn" | "error";
-
 export type TimelineLaneMark = {
   id: string;
   lane: TimelineLane;
@@ -347,30 +362,20 @@ export const timelineLanes: readonly { lane: TimelineLane; label: string }[] = [
   { lane: "markers", label: "Markers" }
 ];
 
-function networkSeverity(payload: Extract<TimelineItem["payload"], { kind: "network" }>): TimelineLaneSeverity {
-  // A request that never completed is an error whatever its status.
-  if (payload.failureText) return "error";
-  const status = payload.status ?? 0;
-  if (status >= 500) return "error";
-  if (status >= 400) return "warn";
-  return "info";
-}
-
 function laneMarkOf(item: TimelineItem): TimelineLaneMark | null {
   const base = { id: item.id, offsetMs: Math.max(0, item.offsetMs), label: item.label };
   const payload = item.payload;
   if (payload.kind === "network") {
     // Requests from before the recording started have no place on the video's timeline.
     if (item.offsetMs < 0) return null;
-    return { ...base, lane: "network", durationMs: payload.durationMs ?? null, severity: networkSeverity(payload) };
+    return { ...base, lane: "network", durationMs: payload.durationMs ?? null, severity: timelineSeverity(item) };
   }
   // Console entries keep their level.
-  if (payload.kind === "console") return { ...base, lane: "console", durationMs: null, severity: payload.level };
+  if (payload.kind === "console") return { ...base, lane: "console", durationMs: null, severity: timelineSeverity(item) };
   // An uncaught page error reads as a console error.
-  if (payload.kind === "error") return { ...base, lane: "console", durationMs: null, severity: "error" };
+  if (payload.kind === "error") return { ...base, lane: "console", durationMs: null, severity: timelineSeverity(item) };
   if (payload.kind === "lifecycle") {
-    const severity = payload.phase === "failed" ? "error" : "info";
-    return { ...base, lane: "markers", durationMs: null, severity };
+    return { ...base, lane: "markers", durationMs: null, severity: timelineSeverity(item) };
   }
   if (payload.kind === "integration") return { ...base, lane: "actions", durationMs: payload.durationMs, severity: "info" };
   return { ...base, lane: "actions", durationMs: null, severity: "info" };

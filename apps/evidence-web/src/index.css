@@ -371,40 +371,6 @@
 }
 
 @layer components {
-  .jl-proto-card {
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow-soft);
-  }
-
-  .jl-proto-card:hover {
-    border-color: var(--border-strong);
-    box-shadow: var(--shadow-pop);
-  }
-
-  .jl-eyebrow {
-    font-family: var(--font-display);
-    font-size: var(--text-xs);
-    font-weight: 400;
-    letter-spacing: 0.048px;
-    text-transform: uppercase;
-    color: var(--meta);
-  }
-
-  .jl-lead {
-    color: var(--muted-text);
-    font-family: var(--font-body);
-    font-size: var(--text-lg);
-    line-height: 1.35;
-  }
-
-  .jl-page-band {
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--card) 55%, var(--background));
-  }
-
   .jl-stat-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
@@ -839,10 +805,9 @@
 .jl-app .jl-vm-root,
 .jl-app .jl-vm-root[data-jl-theme] {
   --jl-vm-bg: var(--background);
-  --jl-vm-bg-deep: var(--background);
-  --jl-vm-surface: var(--muted);
-  --jl-vm-surface-2: var(--secondary);
-  --jl-vm-surface-3: var(--accent);
+  --jl-vm-raised: var(--popover);
+  --jl-vm-hover: var(--muted);
+  --jl-vm-selected: var(--accent);
   --jl-vm-text: var(--foreground);
   --jl-vm-soft: color-mix(in oklab, var(--foreground) 72%, var(--muted-foreground));
   --jl-vm-muted: var(--muted-foreground);
@@ -850,9 +815,7 @@
   --jl-vm-border-strong: var(--border-strong);
   --jl-vm-accent: var(--primary);
   --jl-vm-accent-on: var(--primary-foreground);
-  --jl-vm-accent-soft-text: var(--brand-300);
   --jl-vm-danger: var(--destructive);
-  --jl-vm-warn: var(--warning);
   height: 100%;
   min-height: 0;
   font-family: var(--font-ui);
@@ -866,12 +829,6 @@
 .jl-tc-pulse { animation: jl-tc-pulse 1.2s ease-in-out infinite; }
 @keyframes jl-tc-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes jl-tc-pulse { 50% { opacity: .35; } }
-.jl-tc-run-pane .jl-vm-root { height: 100%; }
-/* The run pane sizes the media box itself (16:9 of the pane's width): the viewer's stacked layout
-   must not cap the video at a share of its own height, since its step list lives outside it. */
-.jl-tc-run-pane .jl-vm-root .jl-vm-body { display: flex; flex-direction: column; }
-.jl-tc-run-pane .jl-vm-root .jl-vm-left { flex: 1 1 auto; min-height: 0; }
-.jl-tc-run-pane .jl-vm-root .jl-vm-left .jl-vm-video-wrap { flex: 1 1 0; height: auto; min-height: 0; max-height: none; }
 /* Run view (roadmap §3.5, §3.7). The drawer slides over the media on transform only, 220 ms in and
    160 ms out; the media keeps its box. Live frames crossfade 150 ms with the outgoing one blurred;
    will-change stays on those two layers only. Spinners turn in 0.8 s. */
@@ -880,6 +837,9 @@
 .jl-live-frame { transition: opacity 150ms var(--ease-out), filter 150ms var(--ease-out); will-change: opacity; }
 .jl-live-frame[data-out="true"] { opacity: 0; filter: blur(2px); }
 @starting-style { .jl-live-frame[data-in="true"] { opacity: 0; } }
+/* The strip above the media names the step already; the player names it only when it fills the screen. */
+.jl-run-view .jl-vm-bar .jl-vm-step-caption { display: none; }
+.jl-run-view :fullscreen .jl-vm-bar .jl-vm-step-caption { display: inline-flex; }
 /* Step column under the media: the open row is tinted by its outcome, the dot carries the status. */
 .jl-run-step-row { border-left: 2px solid transparent; }
 @media (hover: hover) and (pointer: fine) { .jl-run-step-row:hover { background: color-mix(in oklab, var(--foreground) 4%, transparent); } }

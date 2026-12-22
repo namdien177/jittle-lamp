@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import {
   buildTargetEvidenceLlmPrompt,
@@ -12,12 +12,9 @@ import {
 import { useAuth } from "../auth";
 import { api, type ApiEvidenceSummary, type ApiOrganization, type ArtifactReadUrl, type FetchToken } from "../api";
 import { Button } from "../components/ui/button";
-import { SimpleDialog } from "../components/ui/dialog";
-import { Field } from "../components/ui/field";
-import { Input } from "../components/ui/input";
-import { SimpleSelect } from "../components/ui/select";
 import { StatusScreen } from "../components/status-screen";
 import { RequireAuth } from "../components/workspace/require-auth";
+import { readStartSeconds } from "../evidence-rows";
 import { EvidenceViewerContent } from "../evidence-viewer-content";
 import {
   formatEvidenceDocumentTitle,
@@ -27,21 +24,18 @@ import {
 import {
   useAccountProfile,
   useAiAccessTokens,
-  useCopyEvidence,
   useCreateAiAccessToken,
-  useCreateEvidenceComment,
-  useEvidenceComments,
-  useEvidenceTags,
-  useMoveEvidence,
   usePublicShareLink,
-  useRenameEvidence,
   useRemoteEvidence,
   useShareLinkResolution,
-  useUpdateEvidenceTags,
   type RemoteEvidenceData
 } from "../queries";
+import { findNeighbours, readLibraryState } from "../library/library-model";
+import { RecordingOrganisationDialog, RenameRecordingDialog } from "../library/recording-dialogs";
+import { ShareDialog } from "../share-dialog";
 import { useToast } from "../toast";
 import { copyToClipboard } from "../utils";
+import { useEvidenceDiscussion } from "../use-evidence-discussion";
 import { PublicSharedEvidence } from "./public-shared-evidence";
 
 const permanentAiTokenLabel = "AI evidence debugger";
@@ -50,12 +44,10 @@ function RestrictedShareScreen({ orgName }: { orgName: string }): React.JSX.Elem
   const navigate = useNavigate();
   return (
     <StatusScreen
-      tone="error"
-      title="Evidence is restricted"
+      title="This recording is not open to you"
       detail={
         <>
-          This evidence is only available to members of <strong>{orgName}</strong>. Ask an owner to
-          invite you, then reload this page.
+          Only members of <strong className="font-medium text-foreground">{orgName}</strong> can watch it. Ask one of its owners to invite you, then reload this page.
         </>
       }
     >
@@ -106,23 +98,23 @@ function useRenewArtifactUrls(input: {
 }
 
 function RemoteEvidenceLoader(props: {
-  shareToken?: string;
-  remoteEvidenceId?: string;
-  remoteOrgId?: string | undefined;
-  viewerMode?: "modal" | "page";
+  evidenceId: string;
+  orgId?: string | undefined;
+  startAtSeconds: number | null;
 }): React.JSX.Element {
   const navigate = useNavigate();
+  const location = useLocation();
   const auth = useAuth();
   const toast = useToast();
   const query = useRemoteEvidence({
-    ...(props.shareToken !== undefined ? { shareToken: props.shareToken } : {}),
-    ...(props.remoteEvidenceId !== undefined ? { remoteEvidenceId: props.remoteEvidenceId } : {}),
-    ...(props.remoteOrgId !== undefined ? { orgId: props.remoteOrgId } : {})
+    remoteEvidenceId: props.evidenceId,
+    ...(props.orgId !== undefined ? { orgId: props.orgId } : {})
   });
   const accountQuery = useAccountProfile();
   const aiTokensQuery = useAiAccessTokens(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
+  // The video goes first; comments, tags and who recorded it follow.
+  const [isDiscussionEnabled, setDiscussionEnabled] = useState(false);
+  const [dialog, setDialog] = useState<"share" | "rename" | "copy" | "transfer" | null>(null);
 
   const stableGetToken: FetchToken = useRef(() => auth.getToken()).current;
   const latestUrlsRef = useRef<{ videoReadUrl: ArtifactReadUrl; archiveReadUrl: ArtifactReadUrl } | null>(null);
@@ -130,18 +122,10 @@ function RemoteEvidenceLoader(props: {
   const infoQuery = useQuery({
     queryKey: ["evidence-info", loaded?.evidenceId, loaded?.orgId],
     queryFn: () => api.loadEvidence(stableGetToken, loaded!.evidenceId, loaded?.orgId),
-    enabled: infoOpen && Boolean(loaded),
+    enabled: isDiscussionEnabled && Boolean(loaded),
   });
-  const [commentDraft, setCommentDraft] = useState("");
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameValue, setRenameValue] = useState("");
-  const [workspaceAction, setWorkspaceAction] = useState<"copy" | "transfer" | null>(null);
-  const commentsQuery = useEvidenceComments(detailsOpen ? loaded?.evidenceId ?? null : null, loaded?.orgId);
-  const tagsQuery = useEvidenceTags(loaded?.orgId, detailsOpen);
+  const discussion = useEvidenceDiscussion(loaded, isDiscussionEnabled);
   const createAiToken = useCreateAiAccessToken();
-  const createComment = useCreateEvidenceComment();
-  const updateTags = useUpdateEvidenceTags();
-  const renameEvidence = useRenameEvidence();
 
   if (loaded) {
     latestUrlsRef.current = { videoReadUrl: loaded.videoReadUrl, archiveReadUrl: loaded.archiveReadUrl };
@@ -172,8 +156,8 @@ function RemoteEvidenceLoader(props: {
     return (
       <StatusScreen
         loading
-        title="Loading evidence"
-        detail={props.shareToken ? "Validating the share link…" : "Fetching evidence artifacts…"}
+        title="Opening the recording"
+        detail="Fetching evidence artifacts…"
       />
     );
   }
@@ -189,55 +173,25 @@ function RemoteEvidenceLoader(props: {
   if (query.data?.kind === "restricted") {
     return <RestrictedShareScreen orgName={query.data.orgName} />;
   }
-  if (!loaded) return <StatusScreen loading title="Loading evidence" />;
+  if (!loaded) return <StatusScreen loading title="Opening the recording" />;
 
-  const shareLinkUrl = loaded.shareSlug
-    ? `${window.location.origin}/share/${encodeURIComponent(loaded.shareSlug)}`
-    : null;
   const currentUserId = accountQuery.data?.localUserId ?? accountQuery.data?.userId ?? null;
+  const membership = accountQuery.data?.organizations.find((org) => org.id === loaded.evidence.orgId);
+  const isCreator = currentUserId !== null && loaded.evidence.createdBy === currentUserId;
   const canRenameEvidence =
-    !props.shareToken &&
-    currentUserId !== null &&
-    (loaded.evidence.createdBy === currentUserId ||
-      accountQuery.data?.organizations.some(
-        (org) =>
-          org.id === loaded.evidence.orgId &&
-          (org.role === "owner" || org.role === "admin" || org.role === "moderator"),
-      ) === true);
-  const canCopyEvidence = !props.shareToken;
-  const canCopyLlmPrompt = !props.shareToken;
-  const canTransferEvidence =
-    !props.shareToken && currentUserId !== null && loaded.evidence.createdBy === currentUserId;
-  // Anyone in the evidence's organisation can tag it; share-link viewers cannot.
-  const canUpdateEvidenceTags =
-    !props.shareToken &&
-    accountQuery.data?.organizations.some((org) => org.id === loaded.evidence.orgId) === true;
-
-  const openRenameDialog = (): void => {
-    setRenameValue(loaded.evidence.title || loaded.session.archive.name);
-    setRenameOpen(true);
+    isCreator || membership?.role === "owner" || membership?.role === "admin" || membership?.role === "moderator";
+  const title = loaded.evidence.title || loaded.session.archive.name;
+  const closeDialog = (): void => setDialog(null);
+  const library = readLibraryState(location.state);
+  const neighbours = findNeighbours(library?.recordingIds ?? [], loaded.evidenceId);
+  // Takes this one's place in the history, so Back still leads to the list.
+  const openNeighbour = (id: string | null): (() => void) | null => {
+    if (id === null) return null;
+    return () => void navigate(`/evidence/${encodeURIComponent(id)}`, { replace: true, state: location.state });
   };
-
-  const submitRename = (): void => {
-    const title = renameValue.trim();
-    if (title.length === 0 || title === loaded.evidence.title) {
-      setRenameOpen(false);
-      return;
-    }
-    renameEvidence.mutate(
-      { evidenceId: loaded.evidenceId, title },
-      {
-        onSuccess: () => {
-          toast.success("Evidence renamed", title);
-          setRenameOpen(false);
-        },
-        onError: (error) =>
-          toast.error(
-            "Rename failed",
-            error instanceof Error ? error.message : undefined,
-          ),
-      },
-    );
+  const close = (): void => {
+    if (library) void navigate(-1);
+    else void navigate("/evidence");
   };
 
   const fetchVideoBytes = async (): Promise<Uint8Array | null> => {
@@ -269,35 +223,6 @@ function RemoteEvidenceLoader(props: {
     const latest = latestUrlsRef.current;
     if (!latest) return;
     resumeVideoFromUrl(videoEl, latest.videoReadUrl.url);
-  };
-
-  const submitComment = async (): Promise<void> => {
-    const body = commentDraft.trim();
-    if (!body || createComment.isPending) return;
-    try {
-      await createComment.mutateAsync({
-        evidenceId: loaded.evidenceId,
-        body,
-        ...(loaded.orgId ? { orgId: loaded.orgId } : {})
-      });
-      setCommentDraft("");
-    } catch {
-      // The mutation state drives the inline discussion notice.
-    }
-  };
-
-  const updateEvidenceTags = (tagIds: string[]): void => {
-    updateTags.mutate(
-      { evidenceId: loaded.evidenceId, tagIds },
-      {
-        onSuccess: () => toast.success("Tags updated", loaded.evidence.title),
-        onError: (error) =>
-          toast.error(
-            "Unable to update tags",
-            error instanceof Error ? error.message : undefined,
-          ),
-      },
-    );
   };
 
   const copyLlmPrompt = async (): Promise<void> => {
@@ -338,222 +263,67 @@ function RemoteEvidenceLoader(props: {
     }
   };
 
-  const comments = (commentsQuery.data?.comments ?? []).map((comment) => ({
-    id: comment.id,
-    body: comment.body,
-    authorLabel: comment.authorLabel,
-    createdAt: comment.createdAt
-  }));
-
-  const discussionNotice =
-    commentsQuery.isError
-      ? commentsQuery.error instanceof Error
-        ? commentsQuery.error.message
-        : "Unable to load discussion."
-      : createComment.isError
-        ? createComment.error instanceof Error
-          ? createComment.error.message
-          : "Unable to add comment."
-        : commentsQuery.isPending
-          ? "Loading discussion..."
-          : null;
   const viewerArchive = nameArchiveAfterEvidence(loaded.session.archive, loaded.evidence.title);
+  const linkSearch = new URLSearchParams({ orgId: loaded.evidence.orgId });
+  const linkUrl = `${window.location.origin}/evidence/${encodeURIComponent(loaded.evidenceId)}?${linkSearch.toString()}`;
 
   return (
     <>
-    <EvidenceViewerContent
-      key={loaded.evidenceId}
-      onDetailsOpen={() => setDetailsOpen(true)}
-      onInfoOpen={() => setInfoOpen(true)}
-      loadedArchive={viewerArchive}
-      loadedTimeline={loaded.session.timeline}
-      loadedMergeGroups={loaded.session.mergeGroups}
-      videoSrc={loaded.session.videoUrl}
-      recordingBytesInitial={loaded.session.recordingBytes}
-      source={props.shareToken ? "share" : "cloud"}
-      isOwner={!props.shareToken}
-      shareLinkUrl={shareLinkUrl}
-      fetchVideoBytes={fetchVideoBytes}
-      onVideoError={handleVideoError}
-      onClose={() => navigate(props.viewerMode === "page" ? "/evidence" : "/")}
-      recordedBy={infoQuery.data?.evidence.createdByProfile ?? loaded.evidence.createdByProfile ?? null}
-      discussionComments={comments}
-      discussionValue={commentDraft}
-      discussionSaving={createComment.isPending}
-      discussionNotice={discussionNotice}
-      onDiscussionChange={setCommentDraft}
-      onSubmitDiscussion={() => void submitComment()}
-      evidenceTags={loaded.evidence.tags}
-      availableEvidenceTags={tagsQuery.data?.tags ?? []}
-      canUpdateEvidenceTags={canUpdateEvidenceTags}
-      evidenceTagsSaving={updateTags.isPending || tagsQuery.isPending}
-      onEvidenceTagsChange={updateEvidenceTags}
-      {...(canRenameEvidence ? { onRenameEvidence: openRenameDialog } : {})}
-      {...(canRenameEvidence ? { renamingEvidence: renameEvidence.isPending } : {})}
-      {...(canCopyEvidence ? { onCopyEvidence: () => setWorkspaceAction("copy") } : {})}
-      {...(canCopyLlmPrompt ? { onCopyLlmPrompt: () => void copyLlmPrompt() } : {})}
-      {...(canCopyLlmPrompt
-        ? { copyingLlmPrompt: createAiToken.isPending || aiTokensQuery.isFetching }
-        : {})}
-      {...(canTransferEvidence ? { onTransferEvidence: () => setWorkspaceAction("transfer") } : {})}
-      {...(props.viewerMode ? { viewerMode: props.viewerMode } : {})}
-    />
-      {workspaceAction ? (
-        <WorkspaceEvidenceActionDialog
-          evidence={loaded.evidence}
-          action={workspaceAction}
+      <EvidenceViewerContent
+        key={loaded.evidenceId}
+        loadedArchive={viewerArchive}
+        loadedTimeline={loaded.session.timeline}
+        loadedMergeGroups={loaded.session.mergeGroups}
+        videoSrc={loaded.session.videoUrl}
+        recordingBytesInitial={loaded.session.recordingBytes}
+        fetchVideoBytes={fetchVideoBytes}
+        onVideoError={handleVideoError}
+        onClose={close}
+        closeLabel="Back to recordings"
+        viewerMode="page"
+        linkUrl={linkUrl}
+        startAtSeconds={props.startAtSeconds}
+        onVideoReady={() => setDiscussionEnabled(true)}
+        onTabOpen={(tab) => {
+          // A recording whose video never loads still has its comments.
+          if (tab === "comments" || tab === "info") setDiscussionEnabled(true);
+        }}
+        recordedBy={infoQuery.data?.evidence.createdByProfile ?? loaded.evidence.createdByProfile ?? null}
+        discussion={discussion}
+        actions={{
+          ...(neighbours ? { neighbours: { onPrevious: openNeighbour(neighbours.previousId), onNext: openNeighbour(neighbours.nextId) } } : {}),
+          ...(membership ? { onShare: () => setDialog("share") } : {}),
+          ...(canRenameEvidence ? { onRename: () => setDialog("rename") } : {}),
+          onCopyEvidence: () => setDialog("copy"),
+          onCopyLlmPrompt: () => void copyLlmPrompt(),
+          copyingLlmPrompt: createAiToken.isPending || aiTokensQuery.isFetching,
+          ...(isCreator ? { onTransferEvidence: () => setDialog("transfer") } : {})
+        }}
+      />
+      {dialog === "share" ? <ShareDialog evidence={loaded.evidence} onClose={closeDialog} /> : null}
+      {dialog === "copy" || dialog === "transfer" ? (
+        <RecordingOrganisationDialog
+          recording={loaded.evidence}
+          action={dialog}
           organizations={accountQuery.data?.organizations ?? []}
-          onClose={() => setWorkspaceAction(null)}
+          onClose={closeDialog}
         />
       ) : null}
-      <SimpleDialog
-        open={renameOpen}
-        onClose={() => setRenameOpen(false)}
-        size="sm"
-        title="Rename evidence"
-        description="Keep it searchable."
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setRenameOpen(false)}
-              disabled={renameEvidence.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={submitRename}
-              disabled={
-                renameEvidence.isPending ||
-                renameValue.trim().length === 0 ||
-                renameValue.trim() === loaded.evidence.title
-              }
-            >
-              {renameEvidence.isPending ? "Saving…" : "Save"}
-            </Button>
-          </>
-        }
-      >
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitRename();
-          }}
-        >
-          <Field label="Session name">
-            <Input
-              autoFocus
-              value={renameValue}
-              onChange={(event) => setRenameValue(event.currentTarget.value)}
-              maxLength={200}
-            />
-          </Field>
-        </form>
-      </SimpleDialog>
+      {dialog === "rename" ? <RenameRecordingDialog recording={{ id: loaded.evidenceId, title }} onClose={closeDialog} /> : null}
     </>
-  );
-}
-
-function WorkspaceEvidenceActionDialog(props: {
-  evidence: ApiEvidenceSummary;
-  action: "copy" | "transfer";
-  organizations: ApiOrganization[];
-  onClose: () => void;
-}): React.JSX.Element {
-  const toast = useToast();
-  const copyEvidence = useCopyEvidence();
-  const moveEvidence = useMoveEvidence();
-  const targetOrganizations = props.organizations.filter(
-    (org) => org.id !== props.evidence.orgId,
-  );
-  const [targetOrgId, setTargetOrgId] = useState(
-    targetOrganizations[0]?.id ?? "",
-  );
-  const targetOrg = targetOrganizations.find((org) => org.id === targetOrgId);
-  const mutation = props.action === "copy" ? copyEvidence : moveEvidence;
-  const busy = mutation.isPending;
-  const verb = props.action === "copy" ? "Copy" : "Transfer";
-
-  const submit = (): void => {
-    if (!targetOrgId || busy) return;
-    mutation.mutate(
-      { evidenceId: props.evidence.id, targetOrgId },
-      {
-        onSuccess: () => {
-          toast.success(
-            props.action === "copy" ? "Evidence copied" : "Evidence transferred",
-            targetOrg ? `${props.evidence.title} -> ${targetOrg.name}` : undefined,
-          );
-          props.onClose();
-        },
-        onError: (error) =>
-          toast.error(
-            `${verb} failed`,
-            error instanceof Error ? error.message : undefined,
-          ),
-      },
-    );
-  };
-
-  return (
-    <SimpleDialog
-      open
-      onClose={props.onClose}
-      size="sm"
-      title={`${verb} evidence`}
-      description={
-        props.action === "copy"
-          ? "Create a separate evidence entry in another workspace."
-          : "Move this evidence to another workspace and invalidate existing share links."
-      }
-      footer={
-        <>
-          <Button variant="ghost" size="sm" onClick={props.onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={submit}
-            disabled={busy || targetOrganizations.length === 0 || !targetOrgId}
-          >
-            {busy ? `${verb}ing…` : verb}
-          </Button>
-        </>
-      }
-    >
-      {targetOrganizations.length === 0 ? (
-        <p className="text-base text-muted-foreground">
-          Join or create another workspace before using this action.
-        </p>
-      ) : (
-        <Field label="Destination workspace">
-          <SimpleSelect
-            ariaLabel="Destination workspace"
-            value={targetOrgId}
-            onValueChange={setTargetOrgId}
-            options={targetOrganizations.map((org) => ({
-              label: org.name,
-              value: org.id,
-            }))}
-          />
-        </Field>
-      )}
-    </SimpleDialog>
   );
 }
 
 export function SharedEvidencePage(): React.JSX.Element {
   const { shareToken } = useParams();
-  if (!shareToken) return <StatusScreen tone="error" title="Missing share token" />;
+  if (!shareToken) return <StatusScreen tone="error" title="This link is not complete" />;
   return <SharedEvidenceGate shareToken={shareToken} />;
 }
 
 function SharedEvidenceGate({ shareToken }: { shareToken: string }): React.JSX.Element {
   const publicLink = usePublicShareLink(shareToken);
   if (publicLink.isPending) {
-    return <StatusScreen loading title="Opening evidence" detail="Checking the share link…" />;
+    return <StatusScreen loading title="Opening the recording" detail="Checking the share link…" />;
   }
   // A public link opens with its password, without signing in.
   if (publicLink.data) {
@@ -569,23 +339,27 @@ function SharedEvidenceGate({ shareToken }: { shareToken: string }): React.JSX.E
 
 function SharedEvidenceRedirect({ shareToken }: { shareToken: string }): React.JSX.Element {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const startAtSeconds = readStartSeconds(searchParams);
   const query = useShareLinkResolution(shareToken);
 
   useEffect(() => {
     if (query.data?.shareLink.access !== "granted") return;
     const evidencePath = `/evidence/${encodeURIComponent(query.data.shareLink.evidenceId)}`;
     const search = new URLSearchParams({ orgId: query.data.shareLink.orgId });
+    // A link to a moment still opens at that moment.
+    if (startAtSeconds !== null) search.set("t", String(startAtSeconds));
     navigate(`${evidencePath}?${search.toString()}`, { replace: true });
-  }, [navigate, query.data]);
+  }, [navigate, query.data, startAtSeconds]);
 
   if (query.isPending) {
-    return <StatusScreen loading title="Opening evidence" detail="Checking share access..." />;
+    return <StatusScreen loading title="Opening the recording" detail="Checking share access..." />;
   }
   if (query.isError) {
     return (
       <StatusScreen
         tone="error"
-        title="Unable to open share link"
+        title="This link does not open"
         detail={query.error instanceof Error ? query.error.message : "Unknown error"}
       />
     );
@@ -594,18 +368,20 @@ function SharedEvidenceRedirect({ shareToken }: { shareToken: string }): React.J
     return <RestrictedShareScreen orgName={query.data.organization.name} />;
   }
 
-  return <StatusScreen loading title="Opening evidence" />;
+  return <StatusScreen loading title="Opening the recording" />;
 }
 
 export function CloudEvidencePage(): React.JSX.Element {
   const { evidenceId } = useParams();
   const [searchParams] = useSearchParams();
-  if (!evidenceId) return <StatusScreen tone="error" title="Missing evidence id" />;
+  if (!evidenceId) return <StatusScreen tone="error" title="This link is not complete" />;
   return (
     <RemoteEvidenceLoader
-      remoteEvidenceId={evidenceId}
-      remoteOrgId={searchParams.get("orgId") ?? undefined}
-      viewerMode="page"
+      // Each recording starts afresh: its video goes first again, and no dialog stays open.
+      key={evidenceId}
+      evidenceId={evidenceId}
+      orgId={searchParams.get("orgId") ?? undefined}
+      startAtSeconds={readStartSeconds(searchParams)}
     />
   );
 }
@@ -629,19 +405,13 @@ export function EmbeddedEvidenceViewer(props: {
   onClose: () => void;
 }): React.JSX.Element {
   const auth = useAuth();
-  const toast = useToast();
   const query = useRemoteEvidence({ remoteEvidenceId: props.evidenceId });
-  const accountQuery = useAccountProfile();
   const stableGetToken: FetchToken = useRef(() => auth.getToken()).current;
   const latestUrlsRef = useRef<{ videoReadUrl: ArtifactReadUrl; archiveReadUrl: ArtifactReadUrl } | null>(null);
   const loaded: RemoteEvidenceData | null = query.data?.kind === "loaded" ? query.data.data : null;
   if (loaded && !latestUrlsRef.current) latestUrlsRef.current = { videoReadUrl: loaded.videoReadUrl, archiveReadUrl: loaded.archiveReadUrl };
-  const discussionEnabled = props.discussionEnabled === true;
-  const [commentDraft, setCommentDraft] = useState("");
-  const commentsQuery = useEvidenceComments(discussionEnabled ? loaded?.evidenceId ?? null : null, loaded?.orgId);
-  const tagsQuery = useEvidenceTags(loaded?.orgId, discussionEnabled);
-  const createComment = useCreateEvidenceComment();
-  const updateTags = useUpdateEvidenceTags();
+  const isDiscussionEnabled = props.discussionEnabled === true;
+  const discussion = useEvidenceDiscussion(loaded, isDiscussionEnabled);
 
   useRenewArtifactUrls({
     enabled: Boolean(loaded && auth.isSignedIn),
@@ -652,12 +422,12 @@ export function EmbeddedEvidenceViewer(props: {
     }
   });
 
-  if (query.isPending) return <StatusScreen loading title="Loading evidence" detail="Fetching the run recording…" />;
+  if (query.isPending) return <StatusScreen loading title="Opening the recording" detail="Fetching the run recording…" />;
   if (query.isError) {
     return <StatusScreen tone="error" title="Unable to load evidence" detail={query.error instanceof Error ? query.error.message : "Unknown error"} />;
   }
   if (query.data?.kind === "restricted") return <RestrictedShareScreen orgName={query.data.orgName} />;
-  if (!loaded) return <StatusScreen loading title="Loading evidence" />;
+  if (!loaded) return <StatusScreen loading title="Opening the recording" />;
 
   const fetchVideoBytes = async (): Promise<Uint8Array | null> => {
     try {
@@ -680,63 +450,15 @@ export function EmbeddedEvidenceViewer(props: {
     videoEl.currentTime = currentTime;
   };
 
-  const submitComment = async (): Promise<void> => {
-    const body = commentDraft.trim();
-    if (!body || createComment.isPending) return;
-    try {
-      await createComment.mutateAsync({ evidenceId: loaded.evidenceId, body, ...(loaded.orgId ? { orgId: loaded.orgId } : {}) });
-      setCommentDraft("");
-    } catch {
-      // The mutation state drives the inline discussion notice.
-    }
-  };
-  // Anyone in the evidence's organisation can tag it.
-  const canUpdateEvidenceTags = accountQuery.data?.organizations.some((org) => org.id === loaded.evidence.orgId) === true;
-  const updateEvidenceTags = (tagIds: string[]): void => {
-    updateTags.mutate(
-      { evidenceId: loaded.evidenceId, tagIds },
-      { onError: (error) => toast.error("Unable to update tags", error instanceof Error ? error.message : undefined) }
-    );
-  };
-  const discussionNotice = commentsQuery.isError
-    ? commentsQuery.error instanceof Error
-      ? commentsQuery.error.message
-      : "Unable to load discussion."
-    : createComment.isError
-      ? createComment.error instanceof Error
-        ? createComment.error.message
-        : "Unable to add comment."
-      : discussionEnabled && commentsQuery.isPending
-        ? "Loading discussion..."
-        : null;
-  const discussion = discussionEnabled
-    ? {
-        discussionComments: (commentsQuery.data?.comments ?? []).map((comment) => ({ id: comment.id, body: comment.body, authorLabel: comment.authorLabel, createdAt: comment.createdAt })),
-        discussionValue: commentDraft,
-        discussionSaving: createComment.isPending,
-        discussionNotice,
-        onDiscussionChange: setCommentDraft,
-        onSubmitDiscussion: () => void submitComment(),
-        evidenceTags: loaded.evidence.tags,
-        availableEvidenceTags: tagsQuery.data?.tags ?? [],
-        canUpdateEvidenceTags,
-        evidenceTagsSaving: updateTags.isPending || tagsQuery.isPending,
-        onEvidenceTagsChange: updateEvidenceTags
-      }
-    : {};
-
   return (
     <EvidenceViewerContent
       key={loaded.evidenceId}
-      {...discussion}
+      {...(isDiscussionEnabled ? { discussion } : {})}
       loadedArchive={loaded.session.archive}
       loadedTimeline={loaded.session.timeline}
       loadedMergeGroups={loaded.session.mergeGroups}
       videoSrc={loaded.session.videoUrl}
       recordingBytesInitial={loaded.session.recordingBytes}
-      source="cloud"
-      isOwner
-      shareLinkUrl={null}
       fetchVideoBytes={fetchVideoBytes}
       onVideoError={handleVideoError}
       onClose={props.onClose}

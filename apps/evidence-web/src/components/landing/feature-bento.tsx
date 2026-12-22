@@ -1,19 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { Check, FolderDown, KeyRound, Link2, Lock, Sparkles, X } from "lucide-react";
+import { Check, Link2, Lock, X } from "lucide-react";
 
 import { cn } from "../../lib/cn";
 import { useInView, usePrefersReducedMotion } from "./use-in-view";
 
 function Card({
   className,
-  eyebrow,
   title,
   body,
   children,
   index,
 }: {
   className?: string;
-  eyebrow: React.ReactNode;
   title: string;
   body: string;
   children?: React.ReactNode;
@@ -30,10 +28,7 @@ function Card({
         className
       )}
     >
-      <p className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-muted-foreground [&_svg]:size-3.5 [&_svg]:text-primary">
-        {eyebrow}
-      </p>
-      <h3 className="mt-3 text-xl font-semibold tracking-tight text-foreground">{title}</h3>
+      <h3 className="text-xl font-semibold tracking-tight text-foreground">{title}</h3>
       <p className="mt-1.5 max-w-md text-base leading-relaxed text-muted-foreground">{body}</p>
       {children ? <div className="mt-6 flex-1">{React.Children.only(children)}</div> : null}
     </div>
@@ -186,7 +181,6 @@ export function FeatureBento(): React.JSX.Element {
       <Card
         index={0}
         className="md:col-span-4"
-        eyebrow={<>01 · Capture</>}
         title="One click in Chrome. Everything recorded."
         body="The extension records the tab while you test. Video, clicks, navigation, requests and logs land on a single timeline."
       >
@@ -195,7 +189,6 @@ export function FeatureBento(): React.JSX.Element {
       <Card
         index={1}
         className="md:col-span-2"
-        eyebrow={<>02 · Share</>}
         title="Send a link, not a story"
         body="Reviewers open the same replay, scoped to your organisation."
       >
@@ -204,11 +197,6 @@ export function FeatureBento(): React.JSX.Element {
       <Card
         index={2}
         className="md:col-span-3"
-        eyebrow={
-          <>
-            <Sparkles aria-hidden /> Hand it to AI
-          </>
-        }
         title="Your agent reads the evidence"
         body="Point Claude or any MCP client at a recording. It reads the actions, requests and errors and tells you what broke."
       >
@@ -217,7 +205,6 @@ export function FeatureBento(): React.JSX.Element {
       <Card
         index={3}
         className="md:col-span-3"
-        eyebrow={<>Then never again</>}
         title="Turn the bug into a test case"
         body="Write steps in plain language. Runners replay them in a real browser and record fresh evidence each time."
       >
@@ -226,33 +213,18 @@ export function FeatureBento(): React.JSX.Element {
       <Card
         index={4}
         className="md:col-span-2"
-        eyebrow={
-          <>
-            <Lock aria-hidden /> Private by default
-          </>
-        }
         title="Typed values stay put"
         body="Inputs and URLs are sanitised at capture. Passwords never reach a recording."
       />
       <Card
         index={5}
         className="md:col-span-2"
-        eyebrow={
-          <>
-            <FolderDown aria-hidden /> Local first
-          </>
-        }
         title="Your disk, then the cloud"
         body="The desktop companion saves every session to a folder you choose. Upload when you're ready."
       />
       <Card
         index={6}
         className="md:col-span-2"
-        eyebrow={
-          <>
-            <KeyRound aria-hidden /> Automate
-          </>
-        }
         title="Evidence from CI"
         body="Test runners upload recordings with an API token, so failed builds come with proof attached."
       />

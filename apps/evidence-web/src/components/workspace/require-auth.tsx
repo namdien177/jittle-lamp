@@ -7,9 +7,8 @@ import { StatusScreen } from "../status-screen";
 export function SignInScreen(): React.JSX.Element {
   const currentUrl = window.location.href;
   return (
-    <main className="relative grid min-h-screen place-items-center overflow-hidden bg-background p-6">
-      <div aria-hidden className="pointer-events-none absolute inset-0 grid-backdrop opacity-40" />
-      <div className="relative animate-rise">
+    <main className="grid min-h-screen place-items-center bg-background p-6">
+      <div>
         <SignIn
           routing="hash"
           forceRedirectUrl={currentUrl}
@@ -39,7 +38,7 @@ export function RequireAuth(props: {
           <StatusScreen
             tone="error"
             title="Sign-in is not configured"
-            detail="Set CLERK_PUBLISHABLE_KEY to enable the authenticated workspace."
+            detail="Set CLERK_PUBLISHABLE_KEY to turn it on."
           />
         )}
       </>
@@ -48,7 +47,7 @@ export function RequireAuth(props: {
 
   const auth = useAuth();
   if (!auth.isLoaded) {
-    return <StatusScreen loading title="Loading workspace" />;
+    return <StatusScreen loading title="Signing you in" />;
   }
 
   if (!auth.isSignedIn) {

@@ -1,134 +1,136 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type * as React from "react";
 import { X } from "lucide-react";
 
-import { MergeDialog } from "../components";
-import { ContextMenuPortal } from "./context-menu";
-import { EvidencePane } from "./evidence-pane";
+import { RowContextMenu } from "./context-menu";
+import { commentMoment } from "./format";
 import { injectStyles } from "./inject-styles";
-import { ViewerModalHeader } from "./modal-header";
-import { ViewerNotesPane } from "./notes-pane";
+import { MergeActionsDialog } from "./merge-dialog";
+import { ViewerPanel } from "./panel";
+import { ShortcutSheet } from "./shortcut-sheet";
+import { useShortcuts, useShortcutsPreference } from "./shortcuts";
+import type { TimelineComment } from "./timeline";
 import { ViewerTooltipLayer } from "./tooltip-layer";
 import { EvidenceVideoPlayer } from "./video-player";
-import type { ViewerModalProps } from "./types";
+import { ViewerHeader } from "./viewer-header";
+import type { ViewerDiscussionComment, ViewerModalFeedback, ViewerModalProps } from "./types";
+
+function commentPins(comments: readonly ViewerDiscussionComment[] | undefined, durationSeconds: number): TimelineComment[] {
+  return (comments ?? []).flatMap((comment) => {
+    const seconds = commentMoment(comment.body, durationSeconds);
+    if (seconds === null) return [];
+    return [{ id: comment.id, seconds, label: `${comment.authorLabel}: ${comment.body}` }];
+  });
+}
+
+function Feedback(props: { feedback: ViewerModalFeedback; onDismiss?: (() => void) | undefined }): React.JSX.Element {
+  return (
+    <div className="jl-vm-feedback" data-tone={props.feedback.tone} role="status">
+      <span>{props.feedback.text}</span>
+      {props.onDismiss ? (
+        <button type="button" className="jl-vm-icon" aria-label="Dismiss" onClick={props.onDismiss}>
+          <X aria-hidden size={14} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
   injectStyles();
   const mode = props.mode ?? "modal";
   const theme = props.theme ?? "dark";
+  const embedded = props.embedded === true;
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [shortcutsOn, setShortcutsOn] = useShortcutsPreference();
+  // The run view has its own keys for moving between steps.
+  const shortcutsEnabled = props.open && shortcutsOn && !embedded && !sheetOpen;
+  const durationSeconds = (props.videoDurationHintMs ?? 0) / 1000;
+  const timelineComments = useMemo(() => commentPins(props.comments, durationSeconds), [props.comments, durationSeconds]);
+  const { neighbours } = props;
+  useShortcuts({ "?": () => setSheetOpen(true), "[": () => neighbours?.onPrevious?.(), "]": () => neighbours?.onNext?.() }, shortcutsEnabled);
 
+  const { open, contextMenu, openItem, mergeDialog, onContextMenuClose, onOpenItemClose, onClose } = props;
   useEffect(() => {
-    if (!props.open) return;
+    if (!open || sheetOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        if (props.contextMenu.open) {
-          props.onContextMenuClose();
-          return;
-        }
-        if (props.drawerItem) {
-          props.onDrawerClose();
-          return;
-        }
-        if (!props.mergeDialog.open && mode === "modal") {
-          props.onClose();
-        }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (contextMenu.open) {
+        onContextMenuClose();
+        return;
       }
+      if (openItem) {
+        onOpenItemClose();
+        return;
+      }
+      if (!mergeDialog.open && mode === "modal") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    props.open,
-    props.contextMenu.open,
-    props.drawerItem,
-    props.mergeDialog.open,
-    mode,
-    props.onClose,
-    props.onContextMenuClose,
-    props.onDrawerClose
-  ]);
+  }, [open, sheetOpen, contextMenu.open, openItem, mergeDialog.open, mode, onClose, onContextMenuClose, onOpenItemClose]);
 
   if (!props.open) return null;
 
-  // The run view keeps the stream in its own drawer: the pane (with the discussion and tags in
-  // its Info tab) renders there, inside a second themed root so the viewer's tokens and tooltips
-  // still apply, and the body holds only the video.
-  const paneContainer = props.paneContainer ?? null;
-  const paneInDrawer = paneContainer !== null;
-  const drawerPane = paneInDrawer
+  const panel = <ViewerPanel {...props} shortcutsEnabled={shortcutsEnabled} durationSeconds={durationSeconds} />;
+  // The run view keeps the panel in its own drawer. It renders there inside a second themed root,
+  // so the viewer's tokens and tooltips still apply, and the body holds only the video.
+  const inDrawer = props.paneContainer !== undefined;
+  const drawer = props.paneContainer
     ? createPortal(
-        <div
-          className="jl-vm-root jl-vm-drawer-pane"
-          data-jl-theme={theme}
-          data-compact={props.compact ? "true" : "false"}
-          data-embedded={props.embedded ? "true" : "false"}
-          data-drawer="true"
-        >
-          <EvidencePane {...props} />
+        <div className="jl-vm-root jl-vm-drawer-pane" data-jl-theme={theme} data-embedded="true">
+          {panel}
           <ViewerTooltipLayer />
         </div>,
-        paneContainer
+        props.paneContainer
       )
     : null;
-
-  // The lanes sit in the docked bar; the floating bar over the video keeps the plain seek bar.
-  const laneMarks = props.compact ? props.laneMarks : undefined;
+  const openProblem = props.onProblemOpen;
 
   const viewer = (
     <div
       className={mode === "page" ? "jl-vm-root" : "jl-vm-modal"}
       data-jl-theme={theme}
-      data-compact={props.compact ? "true" : "false"}
-      data-embedded={props.embedded ? "true" : "false"}
-      data-drawer={paneInDrawer ? "true" : "false"}
+      data-embedded={embedded ? "true" : "false"}
       role={mode === "modal" ? "dialog" : undefined}
       aria-modal={mode === "modal" ? "true" : undefined}
       aria-label={props.title}
     >
-      {props.embedded ? null : <ViewerModalHeader {...props} mode={mode} />}
+      {embedded ? null : (
+        <ViewerHeader {...props} mode={mode} panelOpen={panelOpen} onPanelToggle={() => setPanelOpen(!panelOpen)} onShowShortcuts={() => setSheetOpen(true)} />
+      )}
       <div className="jl-vm-body">
-        <div className="jl-vm-left"><EvidenceVideoPlayer {...props} laneMarks={laneMarks} /></div>
-        {paneInDrawer ? null : <EvidencePane {...props} />}
-        {paneInDrawer ? null : <ViewerNotesPane {...props} />}
+        <EvidenceVideoPlayer
+          {...props}
+          {...(props.comments ? { timelineComments } : {})}
+          shortcutsEnabled={shortcutsEnabled}
+          onProblemOpen={(problem) => {
+            setPanelOpen(true);
+            openProblem(problem);
+          }}
+        />
+        {inDrawer || !panelOpen ? null : panel}
       </div>
-      {drawerPane}
-      <ViewerTooltipLayer />
-      {props.feedback ? (
-        <div className="jl-vm-feedback" data-tone={props.feedback.tone}>
-          <span>{props.feedback.text}</span>
-          {props.onFeedbackDismiss ? (
-            <button
-              type="button"
-              className="jl-vm-feedback-dismiss"
-              aria-label="Dismiss"
-              onClick={props.onFeedbackDismiss}
-            >
-              <X aria-hidden size={14} strokeWidth={2} />
-            </button>
-          ) : null}
-        </div>
+      {drawer}
+      <RowContextMenu {...props} />
+      <MergeActionsDialog {...props} />
+      {sheetOpen ? (
+        <ShortcutSheet
+          enabled={shortcutsOn}
+          comments={props.comments !== undefined}
+          neighbours={neighbours !== undefined}
+          skipGaps={(props.gapMarkersMs?.length ?? 0) > 0}
+          onEnabledChange={setShortcutsOn}
+          onClose={() => setSheetOpen(false)}
+        />
       ) : null}
+      {props.feedback ? <Feedback feedback={props.feedback} onDismiss={props.onFeedbackDismiss} /> : null}
+      <ViewerTooltipLayer />
     </div>
   );
 
-  if (mode === "page") {
-    return (
-      <>
-        {viewer}
-        <ContextMenuPortal {...props} />
-        <MergeDialog
-          open={props.mergeDialog.open}
-          selectedCount={0}
-          value={props.mergeDialog.value}
-          error={props.mergeDialog.error}
-          onValueChange={props.onMergeValueChange}
-          onConfirm={props.onMergeConfirm}
-          onCancel={props.onMergeCancel}
-        />
-      </>
-    );
-  }
-
+  if (mode === "page") return viewer;
   return (
     <div
       className="jl-vm-overlay"
@@ -137,16 +139,6 @@ export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
       }}
     >
       {viewer}
-      <ContextMenuPortal {...props} />
-      <MergeDialog
-        open={props.mergeDialog.open}
-        selectedCount={0}
-        value={props.mergeDialog.value}
-        error={props.mergeDialog.error}
-        onValueChange={props.onMergeValueChange}
-        onConfirm={props.onMergeConfirm}
-        onCancel={props.onMergeCancel}
-      />
     </div>
   );
 }
@@ -154,12 +146,14 @@ export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
 export { buildCurl, getResponseBodyString } from "./curl";
 export { buildViewerStepChips } from "./step-chips";
 export type {
-  ViewerStepChip,
+  RowClickModifiers,
+  ViewerContextMenuState,
+  ViewerDiscussionComment,
+  ViewerEvidenceTag,
+  ViewerModalFeedback,
   ViewerModalProps,
   ViewerModalRow,
-  ViewerSource,
-  ViewerEvidenceTag,
-  ViewerDiscussionComment,
-  ViewerModalFeedback,
-  ViewerContextMenuState
+  ViewerRecordingFact,
+  ViewerStepChip,
+  ViewerTab
 } from "./types";

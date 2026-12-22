@@ -46,7 +46,7 @@ function ApiScriptRow(props: { testCaseId: string; summary: ApiScriptSummary }):
         </Badge>
         <span className="font-mono">v{script.version}</span>
         <span className="tabular-nums">
-          {summary.requests} request{summary.requests === 1 ? "" : "s"} · {summary.mutations} mutation{summary.mutations === 1 ? "" : "s"}
+          {summary.requests} request{summary.requests === 1 ? "" : "s"}, {summary.mutations} mutation{summary.mutations === 1 ? "" : "s"}
         </span>
         {summary.flags > 0 ? (
           <Badge variant="warning" className="px-1.5 py-0 text-xs">
@@ -96,7 +96,7 @@ function FlagEditor(props: { testCaseId: string; script: StepScript; flag: ApiRe
     <div className="flex flex-col gap-1.5 rounded border border-warning/40 bg-warning/5 px-2 py-1.5">
       <p className="font-mono text-foreground/85">
         {request ? `${request.method} ${request.pathTemplate}` : `request ${flag.seq}`}
-        <span className="text-muted-foreground"> · {flag.location} = </span>
+        <span className="text-muted-foreground">, {flag.location} = </span>
         <span className="break-all">{flag.value}</span>
       </p>
       <p className="text-muted-foreground">{flag.reason}</p>

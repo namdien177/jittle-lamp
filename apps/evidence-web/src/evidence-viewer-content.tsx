@@ -2,52 +2,72 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import {
-  groupActionRows,
-  selectRowRange,
-  filterSectionTimeline,
   findActiveIndex,
   formatOffset,
   getStepAnnotations,
+  selectRowRange,
+  type ActionMergeGroup,
+  type NetworkSubtype,
   type SessionArchive,
-  type TimelineItem,
-  type TimelineSection,
-  type NetworkSubtype
+  type TimelineItem
 } from "@jittle-lamp/shared";
 import {
+  buildReproSteps,
   createMergeGroup,
   deriveGapMarkers,
+  deriveProblems,
   deriveTimelineLaneMarks,
-  filterTimelineByStep,
   getContiguousMergeableSelection,
+  problemsToVisit,
   selectSingleAction,
   toggleActionSelection,
+  type ReviewProblem,
   type ViewerCoreState
 } from "@jittle-lamp/viewer-core";
 import {
   ViewerModal,
-  seekVideo,
   buildCurl,
   buildViewerStepChips,
   getResponseBodyString,
-  getVisibleRows,
+  seekVideo,
+  type RowClickModifiers,
   type ViewerContextMenuState,
-  type ViewerEvidenceTag,
-  type ViewerDiscussionComment,
   type ViewerModalProps,
   type ViewerModalRow,
-  type ViewerSource
+  type ViewerRecordingFact,
+  type ViewerTab
 } from "@jittle-lamp/viewer-react";
-import type { ActionMergeGroup } from "@jittle-lamp/shared";
 
-import { buildReviewedArchive } from "./archive-export";
 import { buildReviewedZipBlob } from "./adapters";
+import { buildReviewedArchive } from "./archive-export";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
-import { scrollElementWithinContainer } from "./contained-scroll";
+import { buildViewerRows, findPrimaryHost, linkAtTime } from "./evidence-rows";
+import { copyToClipboard } from "./utils";
 
-export type FeedbackTone = "neutral" | "success" | "error";
+/** Comments and tags. Left out for watch-only viewers. */
+export type EvidenceDiscussion = Partial<
+  Pick<
+    ViewerModalProps,
+    | "comments"
+    | "commentsLoading"
+    | "commentDraft"
+    | "commentSaving"
+    | "commentNotice"
+    | "onCommentDraftChange"
+    | "onSubmitComment"
+    | "evidenceTags"
+    | "availableEvidenceTags"
+    | "canUpdateEvidenceTags"
+    | "evidenceTagsSaving"
+    | "onEvidenceTagsChange"
+  >
+>;
 
-type Feedback = { tone: FeedbackTone; text: string } | null;
+/** What this person may do with the recording; an action left out is not offered. */
+export type EvidenceActions = Partial<
+  Pick<ViewerModalProps, "onShare" | "onRename" | "renaming" | "onCopyEvidence" | "onCopyLlmPrompt" | "copyingLlmPrompt" | "onTransferEvidence" | "neighbours">
+>;
 
 export type EvidenceViewerContentProps = {
   loadedArchive: SessionArchive;
@@ -55,35 +75,21 @@ export type EvidenceViewerContentProps = {
   loadedMergeGroups: ActionMergeGroup[];
   videoSrc: string | null;
   recordingBytesInitial: Uint8Array | null;
-  source: ViewerSource;
-  isOwner: boolean;
-  shareLinkUrl: string | null;
   fetchVideoBytes: () => Promise<Uint8Array | null>;
   onVideoError: (videoEl: HTMLVideoElement) => void;
   onClose: () => void;
   viewerMode?: "modal" | "page";
-  onDetailsOpen?: () => void;
-  onInfoOpen?: () => void;
-  discussionComments?: ViewerDiscussionComment[];
-  discussionValue?: string;
-  discussionSaving?: boolean;
-  discussionNotice?: string | null;
-  onDiscussionChange?: (value: string) => void;
-  onSubmitDiscussion?: () => void;
-  evidenceTags?: ViewerEvidenceTag[];
-  availableEvidenceTags?: ViewerEvidenceTag[];
-  canUpdateEvidenceTags?: boolean;
-  // Public share-link viewers only watch: no ZIP download and no discussion.
+  closeLabel?: string;
+  headerLeading?: React.ReactNode;
+  // An address this recording can be opened at; without one there is no link to copy.
+  linkUrl?: string | null;
+  startAtSeconds?: number | null;
+  onVideoReady?: () => void;
+  onTabOpen?: (tab: ViewerTab) => void;
+  discussion?: EvidenceDiscussion;
+  actions?: EvidenceActions;
+  // Public share-link viewers only watch: no ZIP download.
   canDownloadZip?: boolean;
-  canDiscuss?: boolean;
-  evidenceTagsSaving?: boolean;
-  onEvidenceTagsChange?: (tagIds: string[]) => void;
-  onRenameEvidence?: () => void;
-  onCopyEvidence?: () => void;
-  onCopyLlmPrompt?: () => void;
-  onTransferEvidence?: () => void;
-  renamingEvidence?: boolean;
-  copyingLlmPrompt?: boolean;
   recordedBy?: { displayName: string; email: string | null } | null;
   // Controlled step filter (run detail page): the host owns the selected step, the viewer filters
   // the timeline by `step:<id>` and seeks the video to the step's offset whenever it changes.
@@ -97,41 +103,24 @@ export type EvidenceViewerContentProps = {
   onPlayingStepIdChange?: (stepId: string | null) => void;
   // Embedded: where the page header wants the viewer's actions (Download ZIP).
   actionsContainer?: HTMLElement | null;
-  // Run view: the stream (Actions, Requests, Logs, Info) renders into this drawer element instead
-  // of beside the video; `infoPanel` is the host's content for its Info tab.
+  // Run view: the panel renders into this drawer element instead of beside the video; `infoPanel`
+  // is the host's content for its Info tab.
   paneContainer?: HTMLElement | null;
   infoPanel?: React.ReactNode;
 };
 
-type SectionItem = TimelineItem & {
-  mergedRangeText?: string;
-};
-
+type Feedback = { tone: "neutral" | "success" | "error"; text: string } | null;
 type MergeDialogState = Pick<ViewerCoreState, "mergeDialogOpen" | "mergeDialogValue" | "mergeDialogError" | "pendingMergeActionIds">;
 
-const initialContextMenu: ViewerContextMenuState = {
-  open: false,
-  x: 0,
-  y: 0,
-  rowId: null,
-  kind: "actions",
-  canMerge: false,
-  canUnmerge: false
-};
-
-const initialMergeDialog: MergeDialogState = {
-  mergeDialogOpen: false,
-  mergeDialogValue: "",
-  mergeDialogError: null,
-  pendingMergeActionIds: []
-};
+const FEEDBACK_MS = 2600;
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+const initialContextMenu: ViewerContextMenuState = { open: false, x: 0, y: 0, rowId: null, kind: "actions", canMerge: false, canUnmerge: false };
+const initialMergeDialog: MergeDialogState = { mergeDialogOpen: false, mergeDialogValue: "", mergeDialogError: null, pendingMergeActionIds: [] };
 
 /** Tracks the active app theme by observing the `dark` class on <html>. */
 function useAppTheme(): "light" | "dark" {
   const [theme, setTheme] = useState<"light" | "dark">(() =>
-    typeof document !== "undefined" && document.documentElement.classList.contains("dark")
-      ? "dark"
-      : "light"
+    typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"
   );
   useEffect(() => {
     const root = document.documentElement;
@@ -144,383 +133,288 @@ function useAppTheme(): "light" | "dark" {
   return theme;
 }
 
-export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.JSX.Element {
-  const {
-    loadedArchive,
-    loadedTimeline,
-    loadedMergeGroups,
-    videoSrc,
-    recordingBytesInitial,
-    source,
-    isOwner,
-    shareLinkUrl,
-    fetchVideoBytes,
-    onVideoError,
-    onClose,
-    viewerMode = "modal",
-    discussionComments,
-    discussionValue,
-    discussionSaving = false,
-    discussionNotice,
-    onDiscussionChange,
-    onSubmitDiscussion,
-    evidenceTags,
-    availableEvidenceTags,
-    canUpdateEvidenceTags = false,
-    canDownloadZip = true,
-    canDiscuss = true,
-    evidenceTagsSaving = false,
-    onEvidenceTagsChange,
-    onRenameEvidence,
-    onCopyEvidence,
-    onCopyLlmPrompt,
-    onTransferEvidence,
-    renamingEvidence = false,
-    copyingLlmPrompt = false,
-    recordedBy = null,
-    stepOffsetsMs,
-    embedded = false,
-    onPlayingStepIdChange,
-    actionsContainer = null
-  } = props;
+/** A short message that leaves by itself; errors stay until dismissed. */
+function useFeedback(): { feedback: Feedback; show: (text: string, tone: "success" | "error") => void; dismiss: () => void } {
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  useEffect(() => {
+    if (feedback?.tone !== "success") return;
+    const timer = window.setTimeout(() => setFeedback(null), FEEDBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+  return { feedback, show: (text, tone) => setFeedback({ text, tone }), dismiss: () => setFeedback(null) };
+}
 
+function saveBlob(blob: Blob, name: string): void {
+  const downloadUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = downloadUrl;
+  anchor.download = name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(downloadUrl);
+}
+
+export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.JSX.Element {
+  const { loadedArchive, loadedTimeline, onVideoError, stepOffsetsMs, embedded = false, onPlayingStepIdChange, actionsContainer = null, recordedBy = null, linkUrl = null } = props;
   const appTheme = useAppTheme();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
 
-  const [mergeGroups, setMergeGroups] = useState<ActionMergeGroup[]>(loadedMergeGroups);
-  const [activeIndex, setActiveIndex] = useState(-1);
-  const [networkDetailIndex, setNetworkDetailIndex] = useState<number | null>(null);
-  const [networkSearchQuery, setNetworkSearchQuery] = useState("");
-  const [activeSection, setActiveSection] = useState<TimelineSection>("actions");
-  const [networkSubtypeFilter, setNetworkSubtypeFilter] = useState<NetworkSubtype | "all">("all");
+  const [mergeGroups, setMergeGroups] = useState<ActionMergeGroup[]>(props.loadedMergeGroups);
+  const [activeTab, setActiveTab] = useState<ViewerTab>("activity");
+  const [query, setQuery] = useState("");
+  const [subtypeFilter, setSubtypeFilter] = useState<NetworkSubtype | "all">("all");
+  const [problemsOnly, setProblemsOnly] = useState(false);
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
-  const [selectedActionIds, setSelectedActionIds] = useState<Set<string>>(new Set());
+  const [selectedActionIds, setSelectedActionIds] = useState<ReadonlySet<string>>(EMPTY_IDS);
   const [anchorActionId, setAnchorActionId] = useState<string | null>(null);
   const [mergeDialog, setMergeDialog] = useState<MergeDialogState>(initialMergeDialog);
   const [contextMenu, setContextMenu] = useState<ViewerContextMenuState>(initialContextMenu);
-  const [feedback, setFeedback] = useState<Feedback>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
-  const [recordingBytes, setRecordingBytes] = useState<Uint8Array | null>(recordingBytesInitial);
+  const recordingBytesRef = useRef(props.recordingBytesInitial);
+  const { feedback, show: showFeedback, dismiss: dismissFeedback } = useFeedback();
+
   const [localStepId, setLocalStepId] = useState<string | null>(null);
-  const stepControlled = props.activeStepId !== undefined;
-  const activeStepId = stepControlled ? (props.activeStepId ?? null) : localStepId;
+  const isStepControlled = props.activeStepId !== undefined;
+  const activeStepId = isStepControlled ? (props.activeStepId ?? null) : localStepId;
   const onActiveStepIdChange = props.onActiveStepIdChange;
-  const setActiveStepId = useCallback(
-    (stepId: string | null) => {
-      if (!stepControlled) setLocalStepId(stepId);
-      onActiveStepIdChange?.(stepId);
-    },
-    [stepControlled, onActiveStepIdChange]
-  );
   const seekedStepIdRef = useRef<string | null>(null);
+  const playingStepIdRef = useRef<string | null>(null);
+  // The row someone chose stays the current one while the video is at its moment, even when other
+  // events share that moment.
+  const chosenRef = useRef<{ id: string; ms: number } | null>(null);
 
-  const archive = useMemo(
-    () => buildReviewedArchive({ archive: loadedArchive, mergeGroups }),
-    [loadedArchive, mergeGroups]
-  );
-
-  const recordingMeta = useMemo(
-    () => formatRecordingMeta(loadedArchive, recordedBy?.displayName ?? null),
-    [loadedArchive, recordedBy]
-  );
+  const archive = useMemo(() => buildReviewedArchive({ archive: loadedArchive, mergeGroups }), [loadedArchive, mergeGroups]);
   const gapMarkersMs = useMemo(() => deriveGapMarkers(loadedArchive, stepOffsetsMs ?? null), [loadedArchive, stepOffsetsMs]);
-  const videoDurationHintMs = useMemo(
-    () => getVideoDurationHintMs(loadedArchive, loadedTimeline),
-    [loadedArchive, loadedTimeline]
-  );
-
+  const videoDurationHintMs = useMemo(() => getVideoDurationHintMs(loadedArchive, loadedTimeline), [loadedArchive, loadedTimeline]);
   const stepAnnotations = useMemo(() => getStepAnnotations(archive), [archive]);
   const stepChips = useMemo(() => buildViewerStepChips(archive, stepOffsetsMs ?? null), [archive, stepOffsetsMs]);
-  const playingStepIdRef = useRef<string | null>(null);
+  const laneMarks = useMemo(() => deriveTimelineLaneMarks(loadedTimeline), [loadedTimeline]);
+  const problems = useMemo(() => problemsToVisit(deriveProblems(loadedTimeline)), [loadedTimeline]);
+  const primaryHost = useMemo(() => findPrimaryHost(loadedTimeline), [loadedTimeline]);
+  const recordingFacts = useMemo(() => describeRecording(loadedArchive, loadedTimeline), [loadedArchive, loadedTimeline]);
+  const tabCounts = useMemo(
+    () => ({
+      network: loadedTimeline.filter((item) => item.section === "network").length,
+      console: loadedTimeline.filter((item) => item.section === "console").length
+    }),
+    [loadedTimeline]
+  );
+  const openItem = useMemo(() => loadedTimeline.find((item) => item.id === openItemId) ?? null, [loadedTimeline, openItemId]);
+
+  const rows = useMemo(
+    () =>
+      buildViewerRows({
+        timeline: loadedTimeline,
+        filter: { tab: activeTab, query, subtype: subtypeFilter, problemsOnly, stepId: activeStepId },
+        mergeGroups,
+        steps: stepAnnotations,
+        selectedIds: selectedActionIds
+      }),
+    [loadedTimeline, activeTab, query, subtypeFilter, problemsOnly, activeStepId, mergeGroups, stepAnnotations, selectedActionIds]
+  );
+
+  const seekTo = useCallback(
+    (seconds: number): void => {
+      const video = videoRef.current;
+      if (video) void seekVideo(video, seconds).catch(() => onVideoError(video));
+    },
+    [onVideoError]
+  );
+
+  const goToItem = (id: string, offsetMs: number): void => {
+    seekTo(offsetMs / 1000);
+    // Read back: the video stops at its own first and last frame.
+    chosenRef.current = { id, ms: (videoRef.current?.currentTime ?? 0) * 1000 };
+    setActiveItemId(id);
+    setAutoFollow(true);
+  };
+
+  const clearSelection = useCallback((): void => {
+    setSelectedActionIds(EMPTY_IDS);
+    setAnchorActionId(null);
+  }, []);
 
   const seekToStep = useCallback(
-    (stepId: string | null) => {
+    (stepId: string | null): void => {
       seekedStepIdRef.current = stepId;
       if (stepId === null) return;
       const offsetMs = stepOffsetsMs?.[stepId] ?? stepAnnotations.find((candidate) => candidate.stepId === stepId)?.videoOffsetMs;
-      const video = videoRef.current;
-      if (offsetMs !== undefined && video) void seekVideo(video, offsetMs / 1000).catch(() => onVideoError(video));
+      if (offsetMs !== undefined) seekTo(offsetMs / 1000);
     },
-    [stepOffsetsMs, stepAnnotations, onVideoError]
+    [stepOffsetsMs, stepAnnotations, seekTo]
   );
 
-  // A step chosen outside the viewer (the run step list) seeks like a chip click.
+  const selectStep = (stepId: string | null): void => {
+    if (!isStepControlled) setLocalStepId(stepId);
+    onActiveStepIdChange?.(stepId);
+    setOpenItemId(null);
+    clearSelection();
+    seekToStep(stepId);
+  };
+
+  // A step chosen outside the viewer (the run step list) seeks like one chosen inside it.
   useEffect(() => {
-    if (!stepControlled || activeStepId === seekedStepIdRef.current) return;
-    setActiveIndex(-1);
-    setNetworkDetailIndex(null);
-    setSelectedActionIds(new Set());
-    setAnchorActionId(null);
+    if (!isStepControlled || activeStepId === seekedStepIdRef.current) return;
+    setOpenItemId(null);
+    clearSelection();
     seekToStep(activeStepId);
-  }, [stepControlled, activeStepId, seekToStep]);
+  }, [isStepControlled, activeStepId, seekToStep, clearSelection]);
 
-  const requestQuery = activeSection === "network" ? networkSearchQuery : "";
-  const sectionItems = useMemo<SectionItem[]>(() => {
-    const sectionTimeline = filterSectionTimeline(loadedTimeline, activeSection, networkSubtypeFilter, requestQuery);
-    const baseItems =
-      activeStepId === null ? sectionTimeline : filterTimelineByStep(sectionTimeline, stepAnnotations, activeStepId);
-    // The loader already sorted and labelled every event. Only merged actions need synthetic rows.
-    if (activeSection !== "actions" || mergeGroups.length === 0) return baseItems;
-
-    const itemsById = new Map(baseItems.map((item) => [item.id, item]));
-    const rows = groupActionRows(baseItems, mergeGroups);
-
-    return rows
-      .map((row) => {
-        if (row.memberActionIds.length === 1) {
-          return itemsById.get(row.id);
-        }
-
-        const memberItems = row.memberActionIds
-          .map((memberId) => itemsById.get(memberId))
-          .filter((item): item is NonNullable<typeof item> => item !== undefined);
-        const firstItem = memberItems[0];
-        const group = mergeGroups.find((candidate) => candidate.id === row.id);
-        if (!firstItem || !group) return undefined;
-
-        const firstMs = Math.min(...memberItems.map((item) => item.offsetMs));
-        const lastMs = Math.max(...memberItems.map((item) => item.offsetMs));
-
-        return {
-          ...firstItem,
-          id: group.id,
-          offsetMs: firstMs,
-          label: group.label,
-          tags: group.tags,
-          mergedRangeText: `${formatOffset(firstMs)}–${formatOffset(lastMs)}`
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== undefined);
-  }, [loadedTimeline, activeSection, networkSubtypeFilter, requestQuery, mergeGroups, activeStepId, stepAnnotations]);
-
-  const showFeedback = (text: string, tone: FeedbackTone): void => setFeedback({ text, tone });
-  const dismissFeedback = (): void => setFeedback(null);
-
-  const closeContextMenu = (): void => {
-    setContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
-  };
-
-  const handleTimelineItemClick = (
-    event: React.MouseEvent<HTMLButtonElement>,
-    itemId: string,
-    itemOffsetMs: number
-  ): void => {
-    if (activeSection === "actions") {
-      if (event.metaKey || event.ctrlKey) {
-        const selection = toggleActionSelection({ selectedActionIds, anchorActionId }, itemId);
-        setSelectedActionIds(selection.selectedActionIds);
-        setAnchorActionId(selection.anchorActionId);
-      } else if (event.shiftKey && anchorActionId) {
-        const visible = getVisibleRows(activeSection, rows, networkSearchQuery);
-        const range = selectRowRange(visible, anchorActionId, itemId);
-        if (range.length > 0) setSelectedActionIds(new Set(range));
-      } else {
-        const selection = selectSingleAction(itemId);
-        setSelectedActionIds(selection.selectedActionIds);
-        setAnchorActionId(selection.anchorActionId);
-      }
-    } else if (activeSection === "network") {
-      const fullTimelineIndex = loadedTimeline.findIndex((item) => item.id === itemId);
-      if (fullTimelineIndex !== -1) {
-        const item = loadedTimeline[fullTimelineIndex];
-        if (item && item.kind === "network") {
-          setNetworkDetailIndex((prev) => (prev === fullTimelineIndex ? null : fullTimelineIndex));
-        }
-      }
-    }
-
-    const video = videoRef.current;
-    if (video) void seekVideo(video, itemOffsetMs / 1000).catch(() => onVideoError(video));
-  };
-
-  const handleTimelineItemContextMenu = (
-    event: React.MouseEvent<HTMLButtonElement>,
-    itemId: string
-  ): void => {
-    if (activeSection !== "actions") return;
-    event.preventDefault();
-    const selectedIds = selectedActionIds.has(itemId) ? selectedActionIds : new Set([itemId]);
-    const mergeable = getContiguousMergeableSelection(archive, mergeGroups, selectedIds);
-    const group = mergeGroups.find((candidate) => candidate.id === itemId);
-
-    setContextMenu({
-      open: true,
-      x: event.clientX,
-      y: event.clientY,
-      rowId: itemId,
-      kind: "actions",
-      canMerge: mergeable.length >= 2,
-      canUnmerge: Boolean(group)
-    });
-  };
-
-  const handleContextMenuMerge = (): void => {
-    if (!contextMenu.rowId) return;
-    const selectedIds = selectedActionIds.has(contextMenu.rowId) ? selectedActionIds : new Set([contextMenu.rowId]);
-    const mergeable = getContiguousMergeableSelection(archive, mergeGroups, selectedIds);
-    if (mergeable.length < 2) return;
-    setMergeDialog({
-      mergeDialogOpen: true,
-      mergeDialogValue: "",
-      mergeDialogError: null,
-      pendingMergeActionIds: mergeable
-    });
-    closeContextMenu();
-  };
-
-  const handleContextMenuUnmerge = (): void => {
-    const groupId = contextMenu.rowId;
-    if (!groupId) return;
-    setMergeGroups((prev) => prev.filter((group) => group.id !== groupId));
-    setSelectedActionIds((prev) => {
-      if (!prev.has(groupId)) return prev;
-      const next = new Set(prev);
-      next.delete(groupId);
-      return next;
-    });
-    setAnchorActionId((prev) => (prev === groupId ? null : prev));
-    closeContextMenu();
-  };
-
-  const submitMergeDialog = (): void => {
-    const label = mergeDialog.mergeDialogValue.trim();
-    if (!label) {
-      setMergeDialog((prev) => ({ ...prev, mergeDialogError: "Enter a label for the merged action." }));
-      return;
-    }
-    if (mergeDialog.pendingMergeActionIds.length < 2) {
-      setMergeDialog((prev) => ({ ...prev, mergeDialogError: "Select at least two actions to merge." }));
-      return;
-    }
-    const newGroup = createMergeGroup({
-      id: `merge-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      label,
-      selectedActionIds: mergeDialog.pendingMergeActionIds
-    });
-    setMergeGroups((prev) => [...prev, newGroup]);
-    setSelectedActionIds(new Set());
-    setAnchorActionId(null);
-    setMergeDialog(initialMergeDialog);
-  };
-
-  const cancelMergeDialog = (): void => {
-    setMergeDialog(initialMergeDialog);
-  };
-
-  const scrollActiveRowWithinList = useCallback((behavior: ScrollBehavior): void => {
-    const list = timelineRef.current;
-    const activeRow = list?.querySelector<HTMLElement>("[data-active='true']") ?? null;
-    if (!list || !activeRow) return;
-    scrollElementWithinContainer(list, activeRow, behavior);
-  }, []);
-
-  const updateHighlight = (): void => {
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-    const currentMs = videoEl.currentTime * 1000;
-    // `sectionItems` already equals the section timeline for the active section
-    // (memoized), so reuse it instead of rebuilding on every video time update.
-    setActiveIndex(findActiveIndex(sectionItems, currentMs));
+  const markPlayingStep = (currentMs: number): void => {
     if (!onPlayingStepIdChange) return;
-    let playing: string | null = null;
-    for (const chip of stepChips) if (chip.startMs <= currentMs + 50) playing = chip.stepId;
+    const playing = stepChips.findLast((chip) => chip.startMs <= currentMs + 50)?.stepId ?? null;
     if (playing === playingStepIdRef.current) return;
     playingStepIdRef.current = playing;
     onPlayingStepIdChange(playing);
   };
 
-  const onCopy = (value: string, label: string): void => {
-    void navigator.clipboard.writeText(value).then(
-      () => showFeedback(`Copied ${label}.`, "success"),
-      () => showFeedback(`Failed to copy ${label}.`, "error")
+  const updateHighlight = (): void => {
+    const video = videoRef.current;
+    if (!video) return;
+    const currentMs = video.currentTime * 1000;
+    markPlayingStep(currentMs);
+    const chosen = chosenRef.current;
+    if (chosen && Math.abs(currentMs - chosen.ms) < 200) return;
+    chosenRef.current = null;
+    setActiveItemId(rows[findActiveIndex(rows, currentMs)]?.id ?? null);
+  };
+  // Another tab or filter lists other rows, so the current one is looked up again.
+  const updateHighlightRef = useRef(updateHighlight);
+  updateHighlightRef.current = updateHighlight;
+  useEffect(() => updateHighlightRef.current(), [rows]);
+
+  const openTab = (tab: ViewerTab): void => {
+    setActiveTab(tab);
+    props.onTabOpen?.(tab);
+  };
+
+  const selectAction = (id: string, event: RowClickModifiers): void => {
+    if (event.shiftKey && anchorActionId) {
+      const range = selectRowRange(rows.filter((row) => row.section === "actions"), anchorActionId, id);
+      if (range.length > 0) setSelectedActionIds(new Set(range));
+      return;
+    }
+    const current = { selectedActionIds: new Set(selectedActionIds), anchorActionId };
+    const selection = event.metaKey || event.ctrlKey ? toggleActionSelection(current, id) : selectSingleAction(id);
+    setSelectedActionIds(selection.selectedActionIds);
+    setAnchorActionId(selection.anchorActionId);
+  };
+
+  const handleRowClick = (row: ViewerModalRow, event: RowClickModifiers): void => {
+    const isUserAction = row.section === "actions" && row.kind !== "error";
+    if (isUserAction) selectAction(row.id, event);
+    else clearSelection();
+    goToItem(row.id, row.offsetMs);
+    // Requests, logs and errors open; an action opens only where details are already showing.
+    if (row.id === openItemId) setOpenItemId(null);
+    else if (!isUserAction || openItemId !== null) setOpenItemId(row.id);
+  };
+
+  const handleRowMove = (row: ViewerModalRow): void => {
+    clearSelection();
+    goToItem(row.id, row.offsetMs);
+    if (openItemId !== null) setOpenItemId(row.id);
+  };
+
+  const openProblem = (problem: ReviewProblem): void => {
+    // Leave whatever would hide the problem's row.
+    if (activeTab === "comments" || activeTab === "info" || !rows.some((row) => row.id === problem.id)) {
+      setActiveTab("activity");
+      setQuery("");
+      setSubtypeFilter("all");
+      if (!isStepControlled) setLocalStepId(null);
+    }
+    clearSelection();
+    goToItem(problem.id, problem.offsetMs);
+    setOpenItemId(problem.id);
+  };
+
+  const closeContextMenu = useCallback((): void => setContextMenu((current) => (current.open ? { ...current, open: false } : current)), []);
+
+  const mergeableFrom = (rowId: string): string[] => {
+    const selectedIds = selectedActionIds.has(rowId) ? new Set(selectedActionIds) : new Set([rowId]);
+    return getContiguousMergeableSelection(archive, mergeGroups, selectedIds);
+  };
+
+  const handleRowContextMenu = (row: ViewerModalRow, event: React.MouseEvent<HTMLButtonElement>): void => {
+    const isUserAction = row.section === "actions" && row.kind !== "error";
+    setContextMenu({
+      open: true,
+      x: event.clientX,
+      y: event.clientY,
+      rowId: row.id,
+      kind: row.section === "network" ? "network" : "actions",
+      canMerge: isUserAction && mergeableFrom(row.id).length >= 2,
+      canUnmerge: isUserAction && mergeGroups.some((group) => group.id === row.id)
+    });
+  };
+
+  const startMerge = (): void => {
+    if (!contextMenu.rowId) return;
+    const mergeable = mergeableFrom(contextMenu.rowId);
+    if (mergeable.length < 2) return;
+    setMergeDialog({ ...initialMergeDialog, mergeDialogOpen: true, pendingMergeActionIds: mergeable });
+  };
+
+  const unmerge = (): void => {
+    setMergeGroups((current) => current.filter((group) => group.id !== contextMenu.rowId));
+    clearSelection();
+  };
+
+  const submitMerge = (): void => {
+    const label = mergeDialog.mergeDialogValue.trim();
+    if (!label) {
+      setMergeDialog((current) => ({ ...current, mergeDialogError: "Enter a name for the merged action." }));
+      return;
+    }
+    const group = createMergeGroup({ id: `merge-${Date.now()}`, createdAt: new Date().toISOString(), label, selectedActionIds: mergeDialog.pendingMergeActionIds });
+    setMergeGroups((current) => [...current, group]);
+    clearSelection();
+    setMergeDialog(initialMergeDialog);
+  };
+
+  const copy = (value: string, label: string): void => {
+    copyToClipboard(value).then(
+      () => showFeedback(`Copied ${label}`, "success"),
+      () => showFeedback(`Could not copy ${label}`, "error")
     );
   };
-
-  const findNetworkItem = (rowId: string): TimelineItem | null =>
-    loadedTimeline.find((item) => item.id === rowId) ?? null;
-
-  const closeViewer = (): void => {
-    onClose();
+  const copyFromRequest = (rowId: string, read: typeof buildCurl, label: string): void => {
+    const payload = loadedTimeline.find((item) => item.id === rowId)?.payload;
+    if (payload?.kind === "network") copy(read(payload), label);
+  };
+  const copyReproSteps = (): void => {
+    const problem = problems.find((candidate) => candidate.id === openItemId) ?? problems[0] ?? null;
+    const link = linkUrl === null ? null : linkAtTime(linkUrl, problem ? problem.offsetMs / 1000 : null);
+    copy(buildReproSteps({ title: archive.name, link, timeline: loadedTimeline, problem, formatTime: formatOffset }), "steps to reproduce");
   };
 
-  const ensureRecordingBytes = async (): Promise<Uint8Array | null> => {
-    if (recordingBytes && recordingBytes.length > 0) return recordingBytes;
-    const bytes = await fetchVideoBytes();
-    if (bytes) setRecordingBytes(bytes);
-    return bytes;
-  };
-
-  const handleDownloadZip = async (): Promise<void> => {
+  const downloadZip = async (): Promise<void> => {
     setDownloadingZip(true);
     try {
-      const bytes = await ensureRecordingBytes();
+      recordingBytesRef.current ??= await props.fetchVideoBytes();
+      const bytes = recordingBytesRef.current;
       if (!bytes) {
-        showFeedback("Nothing loaded to export.", "error");
+        showFeedback("The recording could not be downloaded", "error");
         return;
       }
-      const blob = buildReviewedZipBlob({ archive, mergeGroups, recordingBytes: bytes });
-      const downloadUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = `${archive.sessionId}-reviewed.zip`;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(downloadUrl);
-      showFeedback("Updated ZIP exported.", "success");
+      saveBlob(buildReviewedZipBlob({ archive, mergeGroups, recordingBytes: bytes }), `${archive.sessionId}-reviewed.zip`);
+      showFeedback("ZIP downloaded", "success");
     } finally {
       setDownloadingZip(false);
     }
   };
-
-  const drawerItem: TimelineItem | null =
-    networkDetailIndex !== null ? loadedTimeline[networkDetailIndex] ?? null : null;
-
-  const activeItem = activeIndex >= 0 ? sectionItems[activeIndex] : null;
-  const activeItemId = activeItem ? activeItem.id : null;
-
-  useEffect(() => {
-    if (!autoFollow || !activeItemId) return;
-    scrollActiveRowWithinList("auto");
-  }, [activeItemId, autoFollow, scrollActiveRowWithinList]);
-
-  const rows = useMemo<ViewerModalRow[]>(() => sectionItems.map((item) => {
-    const isMerged = "mergedRangeText" in item && item.mergedRangeText !== undefined;
-    const status = item.payload.kind === "network" ? item.payload.status ?? null : null;
-    const subtype = item.kind === "network" ? item.subtype ?? null : null;
-    const method = item.payload.kind === "network" ? item.payload.method : null;
-    const url = item.payload.kind === "network" ? item.payload.url : null;
-    const durationMs = item.payload.kind === "network" ? item.payload.durationMs ?? null : null;
-    const base: ViewerModalRow = {
-      id: item.id,
-      offsetMs: item.offsetMs,
-      section: activeSection,
-      label: item.label,
-      kind: item.kind,
-      selected: selectedActionIds.has(item.id),
-      merged: Boolean(isMerged),
-      tags: item.tags ?? [],
-      statusCode: status,
-      subtype,
-      method,
-      url,
-      durationMs
-    };
-    return isMerged && item.mergedRangeText !== undefined
-      ? { ...base, mergedRange: item.mergedRangeText }
-      : base;
-  }), [sectionItems, activeSection, selectedActionIds]);
-
-  const laneMarks = useMemo(() => deriveTimelineLaneMarks(loadedTimeline), [loadedTimeline]);
 
   // Embedded in the run page the viewer has no header; its one action joins the page header.
   const embeddedActions =
     embedded && actionsContainer
       ? createPortal(
           <Hint label={downloadingZip ? "Preparing ZIP…" : "Download ZIP"}>
-            <Button size="icon-sm" variant="ghost" aria-label="Download ZIP" disabled={downloadingZip} onClick={() => void handleDownloadZip()}>
+            <Button size="icon-sm" variant="ghost" aria-label="Download ZIP" disabled={downloadingZip} onClick={() => void downloadZip()}>
               <Download aria-hidden />
             </Button>
           </Hint>,
@@ -528,158 +422,83 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         )
       : null;
 
-  // Watch-only viewers get no ZIP download and no discussion.
-  const downloadProps: Pick<ViewerModalProps, "onDownloadZip"> = {};
-  if (canDownloadZip) downloadProps.onDownloadZip = () => void handleDownloadZip();
-  const discussionProps: Pick<ViewerModalProps, "discussionComments"> = {};
-  if (canDiscuss) discussionProps.discussionComments = discussionComments ?? [];
-
   return (
     <>
       <ViewerModal
         open
-        {...(props.onInfoOpen ? { onInfoOpen: props.onInfoOpen } : {})}
-        compact
         embedded={embedded}
         {...(props.paneContainer !== undefined ? { paneContainer: props.paneContainer } : {})}
         {...(props.infoPanel !== undefined ? { infoPanel: props.infoPanel } : {})}
-        {...(props.onDetailsOpen ? { onDetailsOpen: props.onDetailsOpen } : {})}
-        onClose={closeViewer}
-        mode={viewerMode}
+        {...(props.headerLeading !== undefined ? { headerLeading: props.headerLeading } : {})}
+        {...(props.closeLabel !== undefined ? { closeLabel: props.closeLabel } : {})}
+        onClose={props.onClose}
+        mode={props.viewerMode ?? "modal"}
         theme={appTheme}
-        {...(viewerMode === "page" ? { closeLabel: "Back to evidence" } : {})}
         title={archive.name}
-        titleMeta={recordingMeta}
+        titleMeta={formatTitleMeta(loadedArchive, recordedBy?.displayName ?? null)}
         aboutEvidence={archive.recorder}
+        recordingFacts={recordingFacts}
         recordedBy={recordedBy}
-        tags={[]}
-        source={source}
-        isOwner={isOwner}
-        shareLinkUrl={shareLinkUrl}
-        {...(shareLinkUrl ? { onCopyShareLink: () => onCopy(shareLinkUrl, "share link") } : {})}
-        {...(onRenameEvidence ? { onRename: onRenameEvidence } : {})}
-        {...(onRenameEvidence ? { renaming: renamingEvidence } : {})}
-        {...(onCopyEvidence ? { onCopyEvidence } : {})}
-        {...(onCopyLlmPrompt ? { onCopyLlmPrompt } : {})}
-        {...(onCopyLlmPrompt ? { copyingLlmPrompt } : {})}
-        {...(onTransferEvidence ? { onTransferEvidence } : {})}
-        {...downloadProps}
+        {...props.actions}
+        {...props.discussion}
+        {...(linkUrl === null ? {} : { onCopyLink: (seconds) => copy(linkAtTime(linkUrl, seconds), seconds === null ? "link" : "link to this moment") })}
+        onCopyReproSteps={copyReproSteps}
+        {...(props.canDownloadZip === false ? {} : { onDownloadZip: () => void downloadZip() })}
         downloadingZip={downloadingZip}
         videoRef={videoRef}
-        videoSrc={videoSrc}
+        videoSrc={props.videoSrc}
         videoDurationHintMs={videoDurationHintMs}
+        startAtSeconds={props.startAtSeconds ?? null}
         gapMarkersMs={gapMarkersMs}
-        notesValue=""
-        notesReadOnly
-        notesSaving={false}
-        notesDirty={false}
-        notesNotice={null}
-        onNotesChange={() => undefined}
-        onSaveNotes={() => undefined}
-        {...discussionProps}
-        discussionValue={discussionValue ?? ""}
-        discussionReadOnly={!canDiscuss}
-        discussionSaving={discussionSaving}
-        discussionNotice={discussionNotice ?? null}
-        onDiscussionChange={onDiscussionChange ?? (() => undefined)}
-        onSubmitDiscussion={onSubmitDiscussion ?? (() => undefined)}
-        evidenceTags={evidenceTags ?? []}
-        availableEvidenceTags={availableEvidenceTags ?? []}
-        canUpdateEvidenceTags={canUpdateEvidenceTags}
-        evidenceTagsSaving={evidenceTagsSaving}
-        onEvidenceTagsChange={onEvidenceTagsChange ?? (() => undefined)}
         onVideoTimeUpdate={updateHighlight}
+        {...(props.onVideoReady ? { onVideoReady: props.onVideoReady } : {})}
         onVideoError={() => {
           if (videoRef.current) onVideoError(videoRef.current);
         }}
-        activeSection={activeSection}
-        onSectionChange={(section) => {
-          setActiveSection(section);
-          setActiveIndex(-1);
-          setNetworkDetailIndex(null);
-        }}
-        searchQuery={networkSearchQuery}
-        onSearchChange={(query) => {
-          setNetworkSearchQuery(query);
-          setActiveIndex(-1);
-          setNetworkDetailIndex(null);
-        }}
-        subtypeFilter={networkSubtypeFilter}
-        onSubtypeFilterChange={(subtype) => {
-          setNetworkSubtypeFilter(subtype);
-          setActiveIndex(-1);
-          setNetworkDetailIndex(null);
-        }}
+        activeTab={activeTab}
+        onTabChange={openTab}
+        tabCounts={tabCounts}
+        searchQuery={query}
+        onSearchChange={setQuery}
+        subtypeFilter={subtypeFilter}
+        onSubtypeFilterChange={setSubtypeFilter}
+        problemsOnly={problemsOnly}
+        onProblemsOnlyChange={setProblemsOnly}
         rows={rows}
+        primaryHost={primaryHost}
+        problems={problems}
+        onProblemOpen={openProblem}
         laneMarks={laneMarks}
         steps={stepChips}
         activeStepId={activeStepId}
-        onStepSelect={(stepId) => {
-          setActiveStepId(stepId);
-          setActiveIndex(-1);
-          setNetworkDetailIndex(null);
-          setSelectedActionIds(new Set());
-          setAnchorActionId(null);
-          seekToStep(stepId);
-        }}
+        onStepSelect={selectStep}
         activeItemId={activeItemId}
         autoFollow={autoFollow}
-        onItemClick={(row, event) => {
-          handleTimelineItemClick(event, row.id, row.offsetMs);
-          if (activeSection === "console") {
-            const idx = loadedTimeline.findIndex((item) => item.id === row.id);
-            if (idx !== -1) {
-              setNetworkDetailIndex((prev) => (prev === idx ? null : idx));
-            }
-          }
-        }}
-        onItemContextMenu={(row, event) => {
-          if (activeSection === "actions") {
-            handleTimelineItemContextMenu(event, row.id);
-            return;
-          }
-          if (activeSection === "network") {
-            setContextMenu({
-              open: true,
-              x: event.clientX,
-              y: event.clientY,
-              rowId: row.id,
-              kind: "network",
-              canMerge: false,
-              canUnmerge: false
-            });
-          }
-        }}
-        onAutoFollowToggle={() => {
-          setAutoFollow(true);
-        }}
+        onItemClick={handleRowClick}
+        onItemMove={handleRowMove}
+        onItemContextMenu={handleRowContextMenu}
+        onAutoFollowToggle={() => setAutoFollow(true)}
         onUserScroll={() => setAutoFollow(false)}
         timelineRef={timelineRef}
-        drawerItem={drawerItem}
-        onDrawerClose={() => setNetworkDetailIndex(null)}
-        onCopy={onCopy}
+        openItem={openItem}
+        onOpenItemClose={() => setOpenItemId(null)}
+        onCopy={copy}
         contextMenu={contextMenu}
         onContextMenuClose={closeContextMenu}
-        onContextMenuMerge={handleContextMenuMerge}
-        onContextMenuUnmerge={handleContextMenuUnmerge}
-        onCopyCurl={(rowId) => {
-          const item = findNetworkItem(rowId);
-          if (item && item.payload.kind === "network") onCopy(buildCurl(item.payload), "cURL command");
-        }}
-        onCopyResponse={(rowId) => {
-          const item = findNetworkItem(rowId);
-          if (item && item.payload.kind === "network") onCopy(getResponseBodyString(item.payload), "response body");
-        }}
+        onContextMenuDetails={() => setOpenItemId(contextMenu.rowId)}
+        onContextMenuMerge={startMerge}
+        onContextMenuUnmerge={unmerge}
+        onCopyCurl={(rowId) => copyFromRequest(rowId, buildCurl, "cURL command")}
+        onCopyResponse={(rowId) => copyFromRequest(rowId, getResponseBodyString, "response body")}
         mergeDialog={{
           open: mergeDialog.mergeDialogOpen,
           value: mergeDialog.mergeDialogValue,
-          error: mergeDialog.mergeDialogError
+          error: mergeDialog.mergeDialogError,
+          selectedCount: mergeDialog.pendingMergeActionIds.length
         }}
-        onMergeValueChange={(value) =>
-          setMergeDialog((prev) => ({ ...prev, mergeDialogValue: value, mergeDialogError: null }))
-        }
-        onMergeConfirm={submitMergeDialog}
-        onMergeCancel={cancelMergeDialog}
+        onMergeValueChange={(value) => setMergeDialog((current) => ({ ...current, mergeDialogValue: value, mergeDialogError: null }))}
+        onMergeConfirm={submitMerge}
+        onMergeCancel={() => setMergeDialog(initialMergeDialog)}
         feedback={feedback}
         onFeedbackDismiss={dismissFeedback}
       />
@@ -688,30 +507,33 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
   );
 }
 
-function formatRecordingMeta(archive: SessionArchive, recordedByName: string | null): string {
-  const bySuffix = recordedByName ? ` by ${recordedByName}` : "";
-  const started = new Date(archive.createdAt);
-  const ended = new Date(archive.updatedAt);
-  if (!Number.isFinite(started.getTime())) return recordedByName ? `Recorded${bySuffix}` : "";
-  const startText = formatDateTime(started);
-  if (!Number.isFinite(ended.getTime()) || archive.updatedAt === archive.createdAt) {
-    return `Recorded ${startText}${bySuffix}`;
-  }
-  const endText = formatDateTime(ended);
-  return `Recorded ${startText} to ${endText}${bySuffix}`;
-}
-
 function formatDateTime(value: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short"
-  }).format(value);
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(value);
 }
 
-function getVideoDurationHintMs(archive: SessionArchive, timeline: TimelineItem[]): number {
+function formatTitleMeta(archive: SessionArchive, recordedByName: string | null): string {
+  const started = new Date(archive.createdAt);
+  const when = Number.isFinite(started.getTime()) ? formatDateTime(started) : null;
+  return [recordedByName, when].filter(Boolean).join(", ");
+}
+
+/** When and where, for the Info tab. The player shows how long. */
+function describeRecording(archive: SessionArchive, timeline: readonly TimelineItem[]): ViewerRecordingFact[] {
+  const facts: ViewerRecordingFact[] = [];
+  const started = new Date(archive.createdAt);
+  if (Number.isFinite(started.getTime())) facts.push({ label: "Recorded", value: formatDateTime(started) });
+  const page = timeline.find((item) => item.tab?.url)?.tab?.url;
+  if (page) facts.push({ label: "Page", value: page, href: page });
+  const interaction = timeline.find((item) => item.payload.kind === "interaction" && item.payload.page)?.payload;
+  if (interaction?.kind === "interaction" && interaction.page) {
+    facts.push({ label: "Window", value: `${interaction.page.viewport.width} × ${interaction.page.viewport.height}` });
+  }
+  return facts;
+}
+
+function getVideoDurationHintMs(archive: SessionArchive, timeline: readonly TimelineItem[]): number {
   const start = Date.parse(archive.createdAt);
   const end = Date.parse(archive.updatedAt);
   const archiveDuration = Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0;
-  const timelineDuration = Math.max(0, ...timeline.map((item) => item.offsetMs));
-  return Math.max(archiveDuration, timelineDuration);
+  return timeline.reduce((longest, item) => Math.max(longest, item.offsetMs), archiveDuration);
 }

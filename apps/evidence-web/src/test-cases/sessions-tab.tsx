@@ -29,8 +29,8 @@ export function SessionsTab(props: { detail: TestCaseDetail }): React.JSX.Elemen
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             <th scope="col" className="py-1.5 pr-3 font-medium">Run</th>
             <th scope="col" className="py-1.5 pr-3 font-medium">Status</th>
-            <th scope="col" className="py-1.5 pr-3 font-medium">Trigger · pool</th>
-            <th scope="col" className="py-1.5 pr-3 text-right font-medium">Time · cache · cost</th>
+            <th scope="col" className="py-1.5 pr-3 font-medium">Trigger and pool</th>
+            <th scope="col" className="py-1.5 pr-3 text-right font-medium">Time, cache and cost</th>
           </tr>
         </thead>
         <tbody>
@@ -55,7 +55,7 @@ function SessionRow(props: { run: TestRunSummary; me: readonly string[] }): Reac
       <td className="max-w-[180px] py-2 pr-3">
         <div className="flex items-center gap-1.5 whitespace-nowrap">
           <Link to={`/test-runs/${encodeURIComponent(run.id)}`} className="font-medium text-foreground underline-offset-2 hover:underline">
-            {formatRelative(run.queuedAt)} · v{run.transcriptVersion}
+            {formatRelative(run.queuedAt)}, v{run.transcriptVersion}
           </Link>
           {run.evidenceId ? (
             <Link to={`/evidence/${encodeURIComponent(run.evidenceId)}`} className="text-xs text-primary underline-offset-2 hover:underline" aria-label="Open the run's evidence">
@@ -65,7 +65,7 @@ function SessionRow(props: { run: TestRunSummary; me: readonly string[] }): Reac
         </div>
         <TruncatedText render={<div />} className="text-xs text-muted-foreground">
           {requester}
-          {run.environmentName ? ` · ${run.environmentName}` : ""}
+          {run.environmentName ? `, ${run.environmentName}` : ""}
         </TruncatedText>
       </td>
       <td className="py-2 pr-3">
@@ -78,7 +78,7 @@ function SessionRow(props: { run: TestRunSummary; me: readonly string[] }): Reac
           ) : null}
           {others.length > 0 ? (
             <Hint label={`Also waiting: ${others.map((person) => person.name ?? person.userId).join(", ")}`}>
-              <Badge variant="outline" className="px-1.5 py-0 text-xs">attached · {others.length}</Badge>
+              <Badge variant="outline" className="px-1.5 py-0 text-xs">Attached: {others.length}</Badge>
             </Hint>
           ) : null}
         </div>
@@ -93,7 +93,7 @@ function SessionRow(props: { run: TestRunSummary; me: readonly string[] }): Reac
       </td>
       <td className="whitespace-nowrap py-2 pr-3 text-right font-mono text-sm tabular-nums">
         <div>{formatDuration(duration)}</div>
-        <Hint label={`${run.metrics.stepsReplayed} replayed · ${run.metrics.stepsAgent} agent · ${run.metrics.stepsHandoff} hand-off`}>
+        <Hint label={`${run.metrics.stepsReplayed} replayed, ${run.metrics.stepsAgent} agent, ${run.metrics.stepsHandoff} hand-off`}>
           <div className="text-muted-foreground">{ratio === null ? "—" : `${Math.round(ratio * 100)}% replayed`}</div>
         </Hint>
         <div className="text-muted-foreground">{formatCost(run.metrics.costUsd)}</div>

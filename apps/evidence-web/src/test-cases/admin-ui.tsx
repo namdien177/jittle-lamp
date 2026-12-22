@@ -4,12 +4,12 @@ import type { LintFinding } from "@jittle-lamp/shared";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Card, CardContent } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { cn } from "../lib/cn";
 import { copyToClipboard } from "../utils";
 import type { KeyValueRow } from "../test-config/config-ui";
 import type { PreviewSegment } from "./duplicate/find-replace";
+import { Checkbox } from "../components/ui/checkbox";
 import { Hint } from "../components/ui/tooltip";
 
 // Small building blocks shared by the import, review, duplicate and settings screens.
@@ -22,27 +22,7 @@ export const pressable =
 export const popIn =
   "origin-top transition-[opacity,transform] duration-200 ease-[cubic-bezier(.23,1,.32,1)] data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 motion-reduce:transition-none";
 
-export function AdminCard(props: {
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  actions?: React.ReactNode;
-  children: React.ReactNode;
-  className?: string;
-  bodyClassName?: string;
-}): React.JSX.Element {
-  return (
-    <Card className={cn("min-w-0 overflow-hidden", props.className)}>
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3">
-        <div className="min-w-0 space-y-0.5">
-          <h2 className="text-sm font-semibold">{props.title}</h2>
-          {props.description ? <p className="max-w-2xl text-sm text-muted-foreground">{props.description}</p> : null}
-        </div>
-        {props.actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{props.actions}</div> : null}
-      </div>
-      <CardContent className={cn("p-4", props.bodyClassName)}>{props.children}</CardContent>
-    </Card>
-  );
-}
+export { SettingsSection as AdminCard } from "../components/page";
 
 export function ReadOnlyNotice(props: { permission: string }): React.JSX.Element {
   return (
@@ -216,14 +196,8 @@ export function CopyBlock(props: { label: string; value: string; secret?: boolea
 
 export function Toggle(props: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean; description?: string }): React.JSX.Element {
   return (
-    <label className={cn("flex cursor-pointer items-start gap-2.5 text-base", props.disabled && "cursor-not-allowed opacity-60")}>
-      <input
-        type="checkbox"
-        className="mt-1 size-4 shrink-0 accent-[var(--primary)]"
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={(event) => props.onChange(event.target.checked)}
-      />
+    <label className={cn("flex cursor-pointer items-start gap-2.5 text-sm", props.disabled && "cursor-not-allowed opacity-60")}>
+      <Checkbox className="mt-0.5" checked={props.checked} disabled={props.disabled} onCheckedChange={props.onChange} />
       <span className="min-w-0">
         <span className="font-medium text-foreground">{props.label}</span>
         {props.description ? <span className="block text-sm text-muted-foreground">{props.description}</span> : null}
@@ -298,11 +272,11 @@ export function KeyValueEditor(props: {
 
 export function StatTile(props: { label: string; value: React.ReactNode; detail?: React.ReactNode; tone?: "default" | "success" | "warning" | "danger" }): React.JSX.Element {
   return (
-    <div className="rounded-md border border-border bg-card px-4 py-3">
-      <p className="text-xs font-medium text-muted-foreground">{props.label}</p>
+    <div className="rounded-lg border border-border bg-card px-4 py-3">
+      <p className="text-sm text-muted-foreground">{props.label}</p>
       <p
         className={cn(
-          "mt-1 font-display text-2xl font-bold tabular-nums",
+          "mt-0.5 text-xl font-semibold tabular-nums",
           props.tone === "success" && "text-primary",
           props.tone === "warning" && "text-warning",
           props.tone === "danger" && "text-destructive"

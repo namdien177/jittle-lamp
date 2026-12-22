@@ -42,11 +42,11 @@ type ExternalKind = "slack" | "webhook";
 
 function ChannelRow(props: { icon: React.ReactNode; title: string; detail: string; status: React.ReactNode; actions?: React.ReactNode }): React.JSX.Element {
   return (
-    <li className="rounded-md border border-border px-4 py-3">
+    <li className="px-4 py-3">
       <div className="flex items-center gap-3">
-        <span className="grid size-9 shrink-0 place-items-center rounded-md border border-border bg-secondary text-muted-foreground">{props.icon}</span>
+        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">{props.icon}</span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-foreground">{props.title}</p>
+          <p className="truncate text-sm font-medium text-foreground">{props.title}</p>
           <p className="text-sm text-muted-foreground">{props.detail}</p>
         </div>
         {props.actions ? null : props.status}
@@ -84,7 +84,7 @@ export function SettingsTestNotificationsPage(): React.JSX.Element {
   };
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Channels"
@@ -97,12 +97,13 @@ export function SettingsTestNotificationsPage(): React.JSX.Element {
             </Button>
           ) : null
         }
+        bodyClassName="p-0"
       >
-        <ErrorNote error={update.error ?? remove.error} />
+        <ErrorNote className="m-3" error={update.error ?? remove.error} />
         {channels.isPending && !channels.isError ? (
-          <Skeleton className="h-32" />
+          <Skeleton className="m-4 h-32" />
         ) : (
-          <ul className="grid gap-2">
+          <ul className="divide-y divide-border">
             <ChannelRow
               icon={<Bell className="size-4" aria-hidden />}
               title="In-app"
@@ -115,8 +116,8 @@ export function SettingsTestNotificationsPage(): React.JSX.Element {
                 icon={channel.kind === "slack" ? <MessageSquare className="size-4" aria-hidden /> : <Globe className="size-4" aria-hidden />}
                 title={
                   channel.kind === "slack"
-                    ? `Slack${channel.config.channel ? ` ${channel.config.channel}` : ""} · ${credentialName(channel.config.credentialId)}`
-                                        : `Webhook · ${channel.config.urlMasked ?? channel.config.url ?? ""}`
+                    ? `Slack${channel.config.channel ? ` ${channel.config.channel}` : ""}, ${credentialName(channel.config.credentialId)}`
+                                        : `Webhook: ${channel.config.urlMasked ?? channel.config.url ?? ""}`
                 }
                 detail={channelFilterSummary(channel.filter)}
                 status={<Badge variant={channel.enabled ? "success" : "muted"}>{channel.enabled ? "Enabled" : "Disabled"}</Badge>}

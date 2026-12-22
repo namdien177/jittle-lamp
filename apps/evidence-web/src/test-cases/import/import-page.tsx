@@ -215,11 +215,6 @@ export function TestCaseImportPage(): React.JSX.Element {
   return (
     <>
       <PageHeader
-        eyebrow={
-          <Link to="/test-cases" className="hover:text-foreground">
-            Test cases
-          </Link>
-        }
         title="Import test cases"
         description="Every import becomes transcript documents with lint and duplicate checks. Imported cases land in the review queue."
         actions={
@@ -539,7 +534,7 @@ function TableSource(props: {
         <ErrorNote error={props.fileError} />
         {table ? (
           <p className="text-sm text-muted-foreground">
-            <span className="font-mono text-foreground">{table.fileName}</span> · {table.data.records.length.toLocaleString()} rows · {table.data.headers.length} columns
+            <span className="font-mono text-foreground">{table.fileName}</span>, {table.data.records.length.toLocaleString()} rows, {table.data.headers.length} columns
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">Choose a file to map its columns.</p>

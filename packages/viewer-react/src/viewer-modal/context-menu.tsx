@@ -1,84 +1,74 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type * as React from "react";
 
 import type { ViewerModalProps } from "./types";
 
-export function ContextMenuPortal(props: ViewerModalProps): React.JSX.Element | null {
-  const menu = props.contextMenu;
+type Entry = { label: string; run: (() => void) | undefined };
+
+function menuEntries(props: ViewerModalProps): Entry[] {
+  const { rowId, kind, canMerge, canUnmerge } = props.contextMenu;
+  if (rowId === null) return [];
+  const entries: Entry[] = [{ label: "Show details", run: props.onContextMenuDetails }];
+  if (kind === "network") {
+    entries.push({ label: "Copy cURL", run: () => props.onCopyCurl?.(rowId) }, { label: "Copy response", run: () => props.onCopyResponse?.(rowId) });
+  }
+  if (canMerge) entries.push({ label: "Merge actions", run: props.onContextMenuMerge });
+  if (canUnmerge) entries.push({ label: "Undo merge", run: props.onContextMenuUnmerge });
+  return entries;
+}
+
+/** The right-click menu of a row, kept inside the window. */
+export function RowContextMenu(props: ViewerModalProps): React.JSX.Element | null {
+  const { contextMenu: menu, onContextMenuClose } = props;
+  const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!menu.open) return;
-    const onMouseDown = (event: MouseEvent): void => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest(".jl-vm-ctx-menu")) return;
-      props.onContextMenuClose();
+    const element = menuRef.current;
+    if (element) {
+      const { width, height } = element.getBoundingClientRect();
+      element.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - width - 8))}px`;
+      element.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - height - 8))}px`;
+      element.querySelector<HTMLButtonElement>("button")?.focus();
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!element?.contains(event.target as Node)) onContextMenuClose();
     };
-    document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [menu.open, props.onContextMenuClose]);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [menu.open, menu.x, menu.y, onContextMenuClose]);
 
   if (!menu.open || menu.rowId === null) return null;
-
-  if (menu.kind === "network") {
-    return (
-      <div
-        className="jl-vm-ctx-menu"
-        style={{ left: menu.x, top: menu.y }}
-        onContextMenu={(event) => event.preventDefault()}
-      >
-        <button
-          type="button"
-          className="jl-vm-ctx-item"
-          onClick={() => {
-            if (menu.rowId) props.onCopyCurl?.(menu.rowId);
-            props.onContextMenuClose();
-          }}
-        >
-          Copy cURL
-        </button>
-        <button
-          type="button"
-          className="jl-vm-ctx-item"
-          onClick={() => {
-            if (menu.rowId) props.onCopyResponse?.(menu.rowId);
-            props.onContextMenuClose();
-          }}
-        >
-          Copy response
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div
-      className="jl-vm-ctx-menu"
+      ref={menuRef}
+      className="jl-vm-menu-list jl-vm-ctx-menu"
+      role="menu"
+      aria-label="Row options"
       style={{ left: menu.x, top: menu.y }}
       onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        const direction = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+        if (direction === undefined) return;
+        event.preventDefault();
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(index + direction + buttons.length) % buttons.length]?.focus();
+      }}
     >
-      {menu.canMerge ? (
+      {menuEntries(props).map((entry) => (
         <button
+          key={entry.label}
           type="button"
-          className="jl-vm-ctx-item"
+          role="menuitem"
+          className="jl-vm-menu-item"
           onClick={() => {
-            props.onContextMenuMerge?.();
-            props.onContextMenuClose();
+            entry.run?.();
+            onContextMenuClose();
           }}
         >
-          Merge actions
+          <span>{entry.label}</span>
         </button>
-      ) : null}
-      {menu.canUnmerge ? (
-        <button
-          type="button"
-          className="jl-vm-ctx-item"
-          onClick={() => {
-            props.onContextMenuUnmerge?.();
-            props.onContextMenuClose();
-          }}
-        >
-          Un-merge
-        </button>
-      ) : null}
+      ))}
     </div>
   );
 }

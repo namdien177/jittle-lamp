@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import type * as React from "react";
-import { ChevronsRight } from "lucide-react";
 import { gapSkipTarget, nextGapMarker } from "@jittle-lamp/viewer-core";
 
 // Skip gaps during review: while playing, jump over idle stretches to 1.5 s before the next step.
@@ -62,23 +60,4 @@ export function useGapSkipper(markersMs: readonly number[] | undefined, enabled:
     }
   });
   return skipper.current;
-}
-
-export function SkipGapsButton(props: { enabled: boolean; onChange: (next: boolean) => void; hasMarkers: boolean }): React.JSX.Element | null {
-  if (!props.hasMarkers) return null;
-  const label = props.enabled ? "Skip gaps: on" : "Skip gaps: off";
-  return (
-    <button
-      type="button"
-      className="jl-vm-vc-icon jl-vm-vc-skip"
-      aria-label="Skip gaps between steps"
-      aria-pressed={props.enabled}
-      data-active={props.enabled ? "true" : "false"}
-      data-tip={label}
-      data-tip-side="top"
-      onClick={() => props.onChange(!props.enabled)}
-    >
-      <ChevronsRight aria-hidden size={18} />
-    </button>
-  );
 }

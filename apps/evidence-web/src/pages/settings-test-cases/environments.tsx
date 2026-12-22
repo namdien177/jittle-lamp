@@ -28,7 +28,7 @@ import { Hint, TruncatedText } from "../../components/ui/tooltip";
 export function runnerPoolLabel(value: string, pools: readonly RunnerPool[]): string {
   if (value === "cloud") return "cloud";
   const pool = pools.find((item) => runnerPoolValue(item) === value || `self-hosted:${item.id}` === value);
-  return pool ? `self-hosted · ${pool.name}` : value;
+  return pool ? `Self-hosted: ${pool.name}` : value;
 }
 
 export function SettingsTestEnvironmentsPage(): React.JSX.Element {
@@ -41,7 +41,7 @@ export function SettingsTestEnvironmentsPage(): React.JSX.Element {
   const remove = useTestAdminMutation((getToken, environmentId: string) => testAdminApi.deleteEnvironment(getToken, environmentId), [testAdminKeys.environments]);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Environments"
@@ -80,11 +80,11 @@ export function SettingsTestEnvironmentsPage(): React.JSX.Element {
                 <TableRow key={environment.id}>
                   <TableCell className="pl-4">
                     <span className="whitespace-nowrap font-mono text-sm font-semibold text-foreground">{environment.name}</span>
-                    {environment.dataLocale ? <span className="block whitespace-nowrap text-xs text-muted-foreground">data · {dataLocaleLabel(environment.dataLocale)}</span> : null}
-                    {environment.agentInstructions ? <span className="block whitespace-nowrap text-xs text-muted-foreground">instructions · {environment.agentInstructions.length.toLocaleString()} chars</span> : null}
+                    {environment.dataLocale ? <span className="block whitespace-nowrap text-xs text-muted-foreground">Data: {dataLocaleLabel(environment.dataLocale)}</span> : null}
+                    {environment.agentInstructions ? <span className="block whitespace-nowrap text-xs text-muted-foreground">Instructions: {environment.agentInstructions.length.toLocaleString()} chars</span> : null}
                     {environment.apiOrigins.length > 0 ? (
                       <span className="block whitespace-nowrap text-xs text-muted-foreground">
-                        API · {environment.apiOrigins.length} origin{environment.apiOrigins.length === 1 ? "" : "s"}
+                        API: {environment.apiOrigins.length} origin{environment.apiOrigins.length === 1 ? "" : "s"}
                       </span>
                     ) : null}
                   </TableCell>
@@ -163,7 +163,7 @@ function EnvironmentDialog(props: { environment: TestEnvironment | null; pools: 
   const urlError = isHttpUrl(baseUrl) ? undefined : "Enter an http(s) URL.";
   const poolOptions = [
     { label: "cloud", value: "cloud" },
-    ...props.pools.filter((pool) => pool.kind === "self-hosted").map((pool) => ({ label: `self-hosted · ${pool.name}`, value: runnerPoolValue(pool) }))
+    ...props.pools.filter((pool) => pool.kind === "self-hosted").map((pool) => ({ label: `Self-hosted: ${pool.name}`, value: runnerPoolValue(pool) }))
   ];
   if (!poolOptions.some((option) => option.value === runnerPool)) poolOptions.push({ label: `${runnerPool} (no such pool)`, value: runnerPool });
   const localeOptions = dataLocaleOptions();
@@ -255,7 +255,7 @@ function EnvironmentDialog(props: { environment: TestEnvironment | null; pools: 
             />
             <span id="env-agent-instructions-counter" className={cn("text-right font-mono text-xs tabular-nums", counter.over ? "text-destructive" : "text-muted-foreground")} aria-live="polite">
               {counter.label}
-              {counter.over ? " · too long" : ""}
+              {counter.over ? ", too long" : ""}
             </span>
           </Field>
           <Field label="Notes" htmlFor="env-notes">

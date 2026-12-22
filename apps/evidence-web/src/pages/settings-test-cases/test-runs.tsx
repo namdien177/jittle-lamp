@@ -71,7 +71,7 @@ export function SettingsTestRunsPage(): React.JSX.Element {
   const dirty = Boolean(form && settings.data && JSON.stringify(form) !== JSON.stringify(runSettingsToForm(settings.data)));
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <ErrorNote error={settings.error} />
       {!form ? (

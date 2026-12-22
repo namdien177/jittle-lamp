@@ -44,19 +44,16 @@ function CopyInstall(): React.JSX.Element {
 }
 
 function SectionHeading({
-  eyebrow,
   title,
   body,
 }: {
-  eyebrow: string;
   title: React.ReactNode;
   body: string;
 }): React.JSX.Element {
   const [ref, inView] = useInView<HTMLDivElement>({ once: true, rootMargin: "-80px" });
   return (
     <div ref={ref} data-in={inView || undefined} className="jl-reveal mx-auto mb-10 max-w-2xl text-center">
-      <p className="font-mono text-xs uppercase tracking-[0.18em] text-primary">{eyebrow}</p>
-      <h2 className="mt-3 text-balance text-[clamp(2rem,4.5vw,3.25rem)] font-bold leading-[1.02] tracking-[-0.035em]">
+      <h2 className="text-balance text-[clamp(2rem,4.5vw,3.25rem)] font-bold leading-[1.02] tracking-[-0.035em]">
         {title}
       </h2>
       <p className="mx-auto mt-4 max-w-xl text-pretty text-lg leading-relaxed text-muted-foreground">{body}</p>
@@ -77,7 +74,6 @@ export function LandingPage(): React.JSX.Element {
           <div aria-hidden className="jl-section-glow pointer-events-none absolute inset-x-0 top-0 h-[600px]" />
           <div className="relative mx-auto max-w-6xl">
             <SectionHeading
-              eyebrow="The replay"
               title={
                 <>
                   Every click, request and error.
@@ -93,7 +89,6 @@ export function LandingPage(): React.JSX.Element {
         <section className="px-4 py-24 sm:px-6 sm:py-28" id="features">
           <div className="mx-auto max-w-6xl">
             <SectionHeading
-              eyebrow="From bug to fix"
               title="Catch it once. Prove it forever."
               body="Capture on the spot, share the proof, let an agent read it, then lock the fix in with a test that records its own evidence."
             />

@@ -85,7 +85,7 @@ export function SettingsTestWebhooksPage(): React.JSX.Element {
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       <AdminCard
         title="CI webhooks"
         description="GitLab and GitHub trigger a suite on push, merge request, pipeline or deployment and get the verdict back as a commit status."

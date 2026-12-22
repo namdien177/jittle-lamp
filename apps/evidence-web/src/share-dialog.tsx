@@ -169,7 +169,7 @@ export function ShareDialog(props: {
       open
       onClose={onClose}
       size="lg"
-      title={`Share · ${evidence.title}`}
+      title={`Share "${evidence.title}"`}
       description="Members links open for signed-in members of your organisation. Password links open for anyone you give the password to, watch-only. Active links can be copied again later."
       footer={
         <Button variant="secondary" size="sm" onClick={onClose}>

@@ -75,7 +75,7 @@ function ShareList(props: { rows: StorageShareRow[]; label: string; empty: strin
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
                   <div className={cn("h-full rounded-full", row.muted ? "bg-muted-foreground/40" : "bg-primary")} style={{ width: `${Math.max(row.share * 100, row.bytes > 0 ? 1.5 : 0)}%` }} />
                 </div>
-                <p className="text-xs text-muted-foreground">{formatShare(row.share)} · {row.detail}</p>
+                <p className="text-xs text-muted-foreground">{formatShare(row.share)}, {row.detail}</p>
               </li>
             ))}
           </ul>
@@ -198,15 +198,15 @@ function DailyUploadQuotaMeter(props: { quota: OrganizationStorageOverview["dail
   const resetTime = formatResetTime(props.quota.resetsAt);
   const fillPercent = meterFillPercent(meter.ratio);
   return (
-    <section aria-labelledby="daily-upload-quota" className="grid gap-2.5 rounded-md border border-border bg-card px-4 py-3">
+    <section aria-labelledby="daily-upload-quota" className="grid gap-2 rounded-lg border border-border bg-card px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 id="daily-upload-quota" className="text-xs font-medium text-muted-foreground">
+        <h3 id="daily-upload-quota" className="text-sm font-normal text-muted-foreground">
           Daily upload limit
         </h3>
         <p className="text-xs tabular-nums text-muted-foreground">Resets at {resetTime}</p>
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <p className="font-display text-2xl font-bold tabular-nums">
+        <p className="text-xl font-semibold tabular-nums">
           <span className={cn(meter.tone === "reached" && "text-destructive")}>{meter.usedLabel}</span>
           <span className="ml-1.5 text-base font-medium text-muted-foreground">of {meter.limitLabel}</span>
         </p>
@@ -261,13 +261,13 @@ export function OrgStorageTab(): React.JSX.Element {
   }, [activeTransferId, orgId, queryClient]);
 
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold">Storage</h2>
-          <p className="text-sm text-muted-foreground">Space used by this organisation's evidence, by member, storage and file type.</p>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      <div className="-mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold tracking-normal">Storage</h2>
+          <p className="text-sm text-muted-foreground">How much space this organisation's recordings take.</p>
         </div>
-        <div role="radiogroup" aria-label="Period" className="flex overflow-hidden rounded-md border border-border bg-card">
+        <div role="radiogroup" aria-label="Period" className="flex rounded-md bg-muted p-0.5">
           {storagePeriods.map((period) => (
             <button
               key={period.id}
@@ -275,7 +275,7 @@ export function OrgStorageTab(): React.JSX.Element {
               role="radio"
               aria-checked={periodId === period.id}
               onClick={() => setPeriodId(period.id)}
-              className={cn("px-3.5 py-1.5 text-sm font-semibold", pressable, periodId === period.id ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted")}
+              className={cn("rounded-[5px] px-3 py-1 text-sm font-medium", pressable, periodId === period.id ? "bg-background text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground")}
             >
               {period.label}
             </button>
@@ -290,9 +290,9 @@ export function OrgStorageTab(): React.JSX.Element {
         <Skeleton className="h-80" />
       ) : report ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="-mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatTile label="Stored" value={formatBytes(report.totals.bytes)} detail="across all storages" />
-            <StatTile label="Evidence" value={report.totals.evidenceCount.toLocaleString()} />
+            <StatTile label="Recordings" value={report.totals.evidenceCount.toLocaleString()} />
             <StatTile label="Files" value={report.totals.artifactCount.toLocaleString()} />
             <StatTile label="In the bin" value={formatBytes(report.totals.binBytes)} detail="freed when the bin is purged" />
           </div>
@@ -301,14 +301,14 @@ export function OrgStorageTab(): React.JSX.Element {
             <UsageChart report={report} />
           </AdminCard>
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <AdminCard title="By member" description="Who created the evidence">
+          <div className="grid gap-x-4 gap-y-10 md:grid-cols-2 xl:grid-cols-3">
+            <AdminCard title="By member" description="Who made the recordings">
               <ShareList rows={memberShareRows(report, profile.data?.localUserId ?? null)} label="Storage by member" empty="No evidence yet." searchable />
             </AdminCard>
             <AdminCard title="By storage" description="Where the files are kept">
               <ShareList rows={storageShareRows(report)} label="Storage by location" empty="No evidence yet." />
             </AdminCard>
-            <AdminCard title="By file type">
+            <AdminCard title="By file type" description="What the files are">
               <ShareList rows={kindShareRows(report)} label="Storage by file type" empty="No evidence yet." />
             </AdminCard>
           </div>
@@ -341,9 +341,9 @@ function StorageConfiguration(props: { orgId: string; overview: OrganizationStor
   ];
 
   return (
-    <section className="grid gap-4" aria-labelledby="storage-configuration">
-      <div>
-        <h2 id="storage-configuration" className="font-display text-lg font-bold">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-10" aria-labelledby="storage-configuration">
+      <div className="-mb-6 space-y-1 border-t border-border pt-8">
+        <h2 id="storage-configuration" className="text-base font-semibold tracking-normal">
           Storage configuration
         </h2>
         <p className="text-sm text-muted-foreground">Keep evidence in your own S3-compatible bucket next to, or instead of, JittleLamp storage.</p>
@@ -421,7 +421,7 @@ function StorageConfiguration(props: { orgId: string; overview: OrganizationStor
                   </TableCell>
                   <TableCell>
                     <span className="font-mono text-xs">{storage.keyPrefix ? `${storage.bucket}/${storage.keyPrefix}` : storage.bucket}</span>
-                    <span className="block text-xs text-muted-foreground">{storage.endpoint ?? `AWS S3 · ${storage.region}`}</span>
+                    <span className="block text-xs text-muted-foreground">{storage.endpoint ?? `AWS S3, ${storage.region}`}</span>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatBytes(storage.usage.bytes)}
@@ -495,7 +495,7 @@ function TransferProgress(props: { transfer: StorageTransfer; overview: Organiza
           {storageName(props.overview, transfer.sourceStorageId)} → {storageName(props.overview, transfer.targetStorageId)}
         </span>
         <span className="tabular-nums text-muted-foreground">
-          {formatBytes(transfer.bytesDone)} of {formatBytes(transfer.bytesTotal)} · {transfer.artifactsDone.toLocaleString()} of {transfer.artifactsTotal.toLocaleString()} files
+          {formatBytes(transfer.bytesDone)} of {formatBytes(transfer.bytesTotal)}, {transfer.artifactsDone.toLocaleString()} of {transfer.artifactsTotal.toLocaleString()} files
         </span>
       </div>
       <div

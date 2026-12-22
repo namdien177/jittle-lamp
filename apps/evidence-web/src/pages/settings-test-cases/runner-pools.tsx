@@ -48,7 +48,7 @@ export function SettingsTestRunnerPoolsPage(): React.JSX.Element {
   );
 
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Runner pools"
@@ -61,25 +61,26 @@ export function SettingsTestRunnerPoolsPage(): React.JSX.Element {
             </Button>
           ) : null
         }
+        bodyClassName="p-0"
       >
-        <ErrorNote error={pools.error ?? removeWorker.error ?? issueToken.error ?? updateRunner.error} />
+        <ErrorNote className="m-4" error={pools.error ?? removeWorker.error ?? issueToken.error ?? updateRunner.error} />
         {pools.isPending ? (
-          <Skeleton className="h-40" />
+          <Skeleton className="m-4 h-40" />
         ) : (pools.data ?? []).length === 0 ? (
           <EmptyState icon={<Server aria-hidden />} title="No runner pools" description="Create a self-hosted pool and start a runner on a host that can reach your app." />
         ) : (
-          <div className="grid min-w-0 gap-4">
+          <div className="min-w-0 divide-y divide-border">
             {(pools.data ?? []).map((pool) => {
               const online = pool.workers.filter((worker) => worker.status === "online").length;
               const tokenAction = registrationTokenAction(pool, canManage);
               return (
-                <section key={pool.id} aria-label={`Pool ${pool.name}`} className="min-w-0 overflow-hidden rounded-md border border-border">
+                <section key={pool.id} aria-label={`Pool ${pool.name}`} className="min-w-0">
                   <header className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
                     <Server className="size-4 text-muted-foreground" aria-hidden />
                     <h3 className="font-mono text-sm font-semibold text-foreground">{pool.name}</h3>
                     <Badge variant={pool.kind === "cloud" ? "default" : "outline"}>{pool.kind}</Badge>
                     <span className="text-sm text-muted-foreground">
-                      {online} of {pool.workers.length} online · up to {pool.maxConcurrentRuns} at a time ·{" "}
+                      {online} of {pool.workers.length} online, up to {pool.maxConcurrentRuns} at a time,{" "}
                       <span className={cn(pool.queued + pool.explorationsQueued > 0 && online === 0 && "font-semibold text-warning")}>{poolQueueSummary(pool)}</span>
                     </span>
                     {tokenAction ? (
