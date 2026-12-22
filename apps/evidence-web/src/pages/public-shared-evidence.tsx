@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { LockKeyhole } from "lucide-react";
 
 import { api, type ArtifactReadUrl } from "../api";
-import { Wordmark } from "../components/brand";
+import { BrandMark, Wordmark } from "../components/brand";
 import { Button } from "../components/ui/button";
 import { Field } from "../components/ui/field";
 import { Input } from "../components/ui/input";
+import { readStartSeconds } from "../evidence-rows";
 import { EvidenceViewerContent } from "../evidence-viewer-content";
 import {
   formatEvidenceDocumentTitle,
@@ -83,6 +84,7 @@ function PublicEvidenceViewer(props: {
 }): React.JSX.Element {
   const { slug, password, loaded } = props;
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const latestVideoUrlRef = useRef<ArtifactReadUrl>(loaded.videoReadUrl);
 
   useEffect(() => {
@@ -134,11 +136,14 @@ function PublicEvidenceViewer(props: {
       loadedMergeGroups={loaded.session.mergeGroups}
       videoSrc={loaded.session.videoUrl}
       recordingBytesInitial={loaded.session.recordingBytes}
-      source="share"
-      isOwner={false}
-      shareLinkUrl={null}
       canDownloadZip={false}
-      canDiscuss={false}
+      linkUrl={`${window.location.origin}/share/${encodeURIComponent(slug)}`}
+      startAtSeconds={readStartSeconds(searchParams)}
+      headerLeading={
+        <Link to="/" aria-label="Go to Jittle Lamp" className="shrink-0 rounded-md">
+          <BrandMark className="size-7" />
+        </Link>
+      }
       fetchVideoBytes={fetchVideoBytes}
       onVideoError={(videoEl) => resumeVideoFromUrl(videoEl, latestVideoUrlRef.current.url)}
       onClose={() => navigate("/")}

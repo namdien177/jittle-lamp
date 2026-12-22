@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { buildCurl, getResponseBodyString } from "@jittle-lamp/viewer-react";
 
-import { describeRecorder } from "../packages/viewer-react/src/viewer-modal/evidence-pane";
+import { describeRecorder } from "../packages/viewer-react/src/viewer-modal/recorder";
 
 const baseRequest = {
   kind: "network" as const,

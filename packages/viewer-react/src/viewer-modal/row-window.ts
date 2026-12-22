@@ -1,5 +1,5 @@
 // SQL and API samples can expand. Other rows are fixed by .jl-vm-row.
-export const evidenceRowHeight = 40;
+export const evidenceRowHeight = 36;
 
 export function rowOffsets(rows: readonly { id: string }[], heights: ReadonlyMap<string, number>): number[] {
   const offsets = [0];

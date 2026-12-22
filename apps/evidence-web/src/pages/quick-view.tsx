@@ -91,11 +91,8 @@ export function QuickViewPage(): React.JSX.Element {
         loadedMergeGroups={phase.loaded.mergeGroups}
         videoSrc={phase.loaded.videoUrl}
         recordingBytesInitial={phase.loaded.recordingBytes}
-        source="zip"
-        canDiscuss={false}
         viewerMode="page"
-        isOwner
-        shareLinkUrl={null}
+        closeLabel="Close this recording"
         fetchVideoBytes={fetchVideoBytes}
         onVideoError={() => undefined}
         onClose={closeViewer}

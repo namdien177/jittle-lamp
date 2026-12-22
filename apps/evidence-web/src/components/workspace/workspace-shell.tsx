@@ -22,6 +22,7 @@ import { UserButton } from "../../auth";
 import { NotificationBell } from "../../notifications/notification-bell";
 import { testingSettingsLabel } from "../../pages/settings-test-cases/nav";
 import { testingSettingsBase } from "../../pages/settings-test-cases/routes";
+import { cn } from "../../lib/cn";
 import { useAccountProfile } from "../../queries";
 import { PageHeaderSlotProvider } from "../page";
 import { Kbd } from "../ui/kbd";
@@ -310,9 +311,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }): Rea
 
   return (
     <TooltipProvider>
-      <SidebarProvider className="jl-app" data-evidence-focus={isEvidenceDetail ? "true" : undefined}>
-        <AppSidebar pathname={location.pathname} readOnly={migrationReadOnly} dark={dark} onToggleTheme={toggleTheme} />
-        <SidebarInset>
+      <SidebarProvider className="jl-app">
+        {/* A recording gets the whole window; its header leads back to the library. */}
+        {isEvidenceDetail ? (
+          <EvidenceSearch renderTrigger={() => null} />
+        ) : (
+          <AppSidebar pathname={location.pathname} readOnly={migrationReadOnly} dark={dark} onToggleTheme={toggleTheme} />
+        )}
+        <SidebarInset className={cn(isEvidenceDetail && "md:m-0 md:rounded-none md:border-0 md:shadow-none")}>
           {/* The evidence viewer brings its own header bar (back, title, share, download). */}
           {!isEvidenceDetail ? <InsetHeader crumbs={breadcrumbsFor(location.pathname)} titleRef={setTitleSlot} actionsRef={setActionsSlot} /> : null}
           {migrationReadOnly ? (
