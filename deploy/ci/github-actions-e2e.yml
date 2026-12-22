@@ -43,7 +43,7 @@ jobs:
           --cache strict --wait --junit jl-e2e-junit.xml
       - name: Keep the JUnit report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jl-e2e-junit
           path: jl-e2e-junit.xml
@@ -77,7 +77,7 @@ jobs:
       JL_CRED_QA_ADMIN_USERNAME: ${{ vars.JL_CRED_QA_ADMIN_USERNAME }}
       JL_CRED_QA_ADMIN_PASSWORD: ${{ secrets.JL_CRED_QA_ADMIN_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run every committed case, upload evidence
         run: |
           status=0
