@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import {
   findActiveIndex,
-  formatOffset,
   getStepAnnotations,
   selectRowRange,
   type ActionMergeGroup,
@@ -390,7 +389,7 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
   const copyReproSteps = (): void => {
     const problem = problems.find((candidate) => candidate.id === openItemId) ?? problems[0] ?? null;
     const link = linkUrl === null ? null : linkAtTime(linkUrl, problem ? problem.offsetMs / 1000 : null);
-    copy(buildReproSteps({ title: archive.name, link, timeline: loadedTimeline, problem, formatTime: formatOffset }), "steps to reproduce");
+    copy(buildReproSteps({ title: archive.name, link, timeline: loadedTimeline, problem }), "steps to reproduce");
   };
 
   const downloadZip = async (): Promise<void> => {

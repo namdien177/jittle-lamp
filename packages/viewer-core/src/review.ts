@@ -1,4 +1,4 @@
-import { deriveProblems, type ReviewProblem, type TimelineItem, type TimelineLaneSeverity, type TimelineSection } from "@jittle-lamp/shared";
+import { deriveProblems, formatRowTime, type ReviewProblem, type TimelineItem, type TimelineLaneSeverity, type TimelineSection } from "@jittle-lamp/shared";
 
 // What a reviewer needs beyond the raw timeline and its problems: which action each request and log
 // line followed, and the steps that lead to a failure.
@@ -122,7 +122,6 @@ export function buildReproSteps(input: {
   link: string | null;
   timeline: readonly TimelineItem[];
   problem: ReviewProblem | null;
-  formatTime: (offsetMs: number) => string;
 }): string {
   const { problem } = input;
   const actions = input.timeline.filter(
@@ -138,6 +137,6 @@ export function buildReproSteps(input: {
   const related = deriveProblems(input.timeline).filter(
     (candidate) => candidate.severity === "error" && candidate.offsetMs >= problem.offsetMs && candidate.offsetMs <= problem.offsetMs + 2000 && candidate.id !== problem.id
   );
-  lines.push("", `What went wrong at ${input.formatTime(problem.offsetMs)}`, problem.title, ...related.map((candidate) => candidate.title));
+  lines.push("", `What went wrong at ${formatRowTime(problem.offsetMs)}`, problem.title, ...related.map((candidate) => candidate.title));
   return lines.join("\n");
 }
