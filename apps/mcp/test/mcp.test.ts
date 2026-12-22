@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { SessionEvent } from "@jittle-lamp/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { eq } from "drizzle-orm";
@@ -42,12 +43,40 @@ type TestData = {
 	artifacts: { checksum: string; uploadStatus: string }[];
 	shareLink: { id: string; slug: string };
 	evidenceUrl: string;
+	gaps?: { code: string }[];
+	event?: { payload: { response: { body: { value: string } } } };
 	uploadId: string;
 	evidenceId: string;
 	status: string | number;
 	error: { code: string; message: string; status: number };
 	tokenGuidance?: string;
 };
+
+// The recording starts at 12:00:00, so this fails at 0:26.
+const failedSaveId = "mcp-marked-001:network:000000";
+const failedSave: SessionEvent[] = [
+	{
+		at: "2024-06-01T12:00:26.000Z",
+		payload: {
+			kind: "network",
+			method: "POST",
+			url: "https://api.example.test/classes",
+			subtype: "fetch",
+			status: 500,
+			request: { headers: [], cookies: [] },
+			response: {
+				headers: [],
+				setCookieHeaders: [],
+				setCookies: [],
+				body: {
+					disposition: "captured",
+					encoding: "utf8",
+					value: '{"message":"capacity is required"}',
+				},
+			},
+		},
+	},
+];
 
 describe("local Jittle Lamp MCP", () => {
 	let directory: string;
@@ -188,6 +217,59 @@ describe("local Jittle Lamp MCP", () => {
 		expect(JSON.stringify(result.data)).toContain(user.userId);
 		expect(JSON.stringify(result.data)).not.toContain(token);
 		expect(stderr).not.toContain(token);
+	});
+
+	it("finds a problem, opens it, and marks it where the next reader will see it", async () => {
+		const zipPath = join(directory, "marked.zip");
+		await writeFile(
+			zipPath,
+			createAutomationEvidenceZip("mcp-marked-001", failedSave),
+		);
+		const uploaded = await call("upload_evidence_zip", {
+			zipPath,
+			orgId: user.organizationId,
+		});
+		expect(uploaded.error).toBe(false);
+		expect(uploaded.data.gaps?.map((gap) => gap.code)).toContain("no_steps");
+		const evidenceId = required(uploaded.data.evidence?.id);
+
+		const found = await call("find_evidence_events", {
+			evidenceId,
+			problems: true,
+			q: "capacity",
+		});
+		expect(found.data).toMatchObject({
+			total: 1,
+			events: [{ id: failedSaveId, time: "0:26", status: 500 }],
+		});
+		const opened = await call("get_evidence_event", {
+			evidenceId,
+			eventId: failedSaveId,
+		});
+		expect(opened.data.event?.payload.response.body.value).toContain(
+			"capacity is required",
+		);
+
+		const marked = await call("create_evidence_comment", {
+			evidenceId,
+			body: "0:26 Save returns 500",
+		});
+		expect(marked.error).toBe(false);
+		const debug = await call("get_evidence_debug", { evidenceId });
+		expect(debug.data).toMatchObject({
+			recording: { problems: [{ eventId: failedSaveId }] },
+			comments: [{ body: "0:26 Save returns 500", offsetMs: 26_000 }],
+		});
+	});
+
+	it("rejects event ids that could leave the evidence path", async () => {
+		for (const eventId of ["../debug", "a/b", "a%2Fb", "a?orgId=1"]) {
+			const result = await call("get_evidence_event", {
+				evidenceId: "evidence-1",
+				eventId,
+			});
+			expect(result.error).toBe(true);
+		}
 	});
 
 	it("lists, renames, comments, assigns existing tags and shares as the token owner", async () => {

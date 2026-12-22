@@ -27,6 +27,7 @@ Per-workspace work:
 
 ```bash
 bun run --cwd apps/extension build     # rebuild unpacked extension into apps/extension/dist
+bun run --cwd apps/evidence-web test:e2e  # end-to-end tests: real backend, web build and browser
 bun run --cwd apps/backend dev         # backend in watch mode
 bun run --cwd apps/backend lint        # Biome check (backend is the ONLY Biome-linted package)
 bun run --cwd apps/backend lint:fix
@@ -101,6 +102,8 @@ See `AGENTS.md` for coding style, naming, testing, commit/PR, and security conve
 - Only `apps/backend` is formatted/linted by Biome; a pre-commit hook (`.githooks/pre-commit`) runs `bun run --cwd apps/backend lint` when backend files are staged.
 
 ## Tests
+
+End-to-end tests are in `apps/evidence-web/e2e/` (`bun run --cwd apps/evidence-web test:e2e`, `-g "words"` for one). Every test starts its own real backend, database and production web build, signs in through dev auth, and works on a recording of a real page; agents, the MCP server and the runner are the real programs. A change a person or agent can see is covered there first. Unit tests are for what a journey cannot reach: contracts, security rules, broken input and edge cases. Tests never read source files or CSS as text.
 
 Repo-wide contract/behavior tests are in root `tests/` (schema contracts, session archive, timeline, background recovery, viewer parity). Backend tests are under `apps/backend/test/`; desktop tests are Rust (`bun run --cwd apps/desktop test`). Run targeted files during development, full suite before PR.
 

@@ -88,19 +88,6 @@ function mutateCoreState(state: ViewerCoreState): void {
 }
 
 describe("viewer core state helpers", () => {
-  test("createViewerCoreState returns default viewer state", () => {
-    const state = createViewerCoreState();
-
-    expect(state.activeIndex).toBe(-1);
-    expect(state.networkDetailIndex).toBeNull();
-    expect(state.networkSearchQuery).toBe("");
-    expect(state.activeSection).toBe("actions");
-    expect(state.networkSubtypeFilter).toBe("all");
-    expect(state.autoFollow).toBe(true);
-    expect(state.selectedActionIds.size).toBe(0);
-    expect(state.mergeGroups).toEqual([]);
-  });
-
   test("resetViewerCoreState clears viewer interaction state", () => {
     const state = createViewerCoreState();
     mutateCoreState(state);

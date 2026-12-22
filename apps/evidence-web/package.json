@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "bun run --cwd ../../packages/viewer-react build && bun run --cwd ../../packages/ui build && bun run ./scripts/build.ts",
-    "typecheck": "bun x tsc --noEmit -p tsconfig.json"
+    "typecheck": "bun x tsc --noEmit -p tsconfig.json",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.3",
+    "playwright": "1.63.0",
     "tailwindcss": "^4.3.3"
   }
 }

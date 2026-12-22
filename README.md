@@ -14,9 +14,10 @@ The canonical repository is [`Front-End/jittle-lamp`](https://git.littlelives.io
 
 Hand an agent an evidence link and it gets the whole session as structured data, not a video it has to watch.
 
-- `GET /ai/evidences/:id/debug` returns the evidence, session and artifact context for one recording. It needs an AI token with the `evidence:debug` scope.
-- `GET /llms.txt` tells agents how to use these endpoints.
-- Through MCP, `read_evidence_events` pages through actions, console lines and network requests, and `get_evidence_debug` returns the same debug context.
+- `GET /llms.txt` is the one guide for agents: how to read a recording, mark it with markers, notes and labels, and record one that the next reader can work from.
+- `GET /ai/evidences/:id/debug` returns the outline of one recording: its problems and what caused them, the steps, comments and tags, and what the recording does not contain. It needs an AI token with the `evidence:debug` scope.
+- `GET /ai/evidences/:id/events` finds single actions, requests and console lines by step, text or time, with their bodies.
+- The MCP server has the same as tools. See [docs/mcp.md](docs/mcp.md#read-recordings).
 
 Archives mask secrets before they leave the recorder: auth headers, cookies, tokens and password fields keep only their first and last four characters. Typed field values are never captured.
 

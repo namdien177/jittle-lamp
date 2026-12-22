@@ -1,10 +1,14 @@
 /// <reference types="bun-types" />
 
 import { existsSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 
 const workspaceRoot = new URL("../../../", import.meta.url);
-const distRoot = new URL("../dist/", import.meta.url);
+// The E2E tests build into their own folder, so a test build never ends up in dist/.
+const distRoot = process.env.EVIDENCE_WEB_OUT_DIR
+  ? pathToFileURL(`${process.env.EVIDENCE_WEB_OUT_DIR}/`)
+  : new URL("../dist/", import.meta.url);
 
 function getWorkspaceEnvValue(name: string): string {
   if (process.env[name] !== undefined) return process.env[name] ?? "";
@@ -120,10 +124,6 @@ await Promise.all([
   Bun.write(
     new URL("logo.jpg", distRoot),
     Bun.file(new URL("../../../assets/jittle-lamp-logo.jpg", import.meta.url))
-  ),
-  Bun.write(
-    new URL("llms.txt", distRoot),
-    Bun.file(new URL("../src/llms.txt", import.meta.url))
   )
 ]);
 

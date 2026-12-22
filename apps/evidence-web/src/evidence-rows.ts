@@ -1,6 +1,6 @@
 import {
   filterSectionTimeline,
-  formatOffset,
+  formatRowTime,
   groupActionRows,
   type ActionMergeGroup,
   type NetworkSubtype,
@@ -44,7 +44,7 @@ function mergedItem(group: ActionMergeGroup, members: readonly TimelineItem[]): 
   if (!first) return null;
   const offsets = members.map((item) => item.offsetMs);
   const from = Math.min(...offsets);
-  return { ...first, id: group.id, offsetMs: from, label: group.label, tags: group.tags, mergedRangeText: `${formatOffset(from)}–${formatOffset(Math.max(...offsets))}` };
+  return { ...first, id: group.id, offsetMs: from, label: group.label, tags: group.tags, mergedRangeText: `${formatRowTime(from)}–${formatRowTime(Math.max(...offsets))}` };
 }
 
 /** Replaces merged actions with one row where the first of them happened. */

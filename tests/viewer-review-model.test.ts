@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { formatOffset, type TimelineItem } from "@jittle-lamp/shared";
+import type { TimelineItem } from "@jittle-lamp/shared";
 import {
   buildActivityRows,
   buildReproSteps,
@@ -121,7 +121,7 @@ describe("steps to reproduce", () => {
   test("lists the actions up to the problem and what broke, joining focus and typing", () => {
     const timeline = [open(0, "https://shop.example/cart"), click(100, "Email"), typeInto(200, "Email"), click(1000, "Pay"), request(1100, 500), log(1200, "error", "Order failed"), click(9000, "Close")];
     const problem = problemsToVisit(deriveProblems(timeline))[0]!;
-    expect(buildReproSteps({ title: "Checkout fails", link: "https://web.example/evidence/1?t=1", timeline, problem, formatTime: formatOffset })).toBe(
+    expect(buildReproSteps({ title: "Checkout fails", link: "https://web.example/evidence/1?t=1", timeline, problem })).toBe(
       [
         "Checkout fails",
         "https://web.example/evidence/1?t=1",
@@ -131,7 +131,7 @@ describe("steps to reproduce", () => {
         '2. Input "Email" field',
         '3. Click "Pay" button',
         "",
-        "What went wrong at 00:01",
+        "What went wrong at 0:01",
         "POST /api/orders returned 500",
         "Order failed"
       ].join("\n")
@@ -139,7 +139,7 @@ describe("steps to reproduce", () => {
   });
 
   test("lists every action when nothing went wrong", () => {
-    const text = buildReproSteps({ title: "Tour", link: null, timeline: [click(0, "A"), click(10, "B")], problem: null, formatTime: formatOffset });
+    const text = buildReproSteps({ title: "Tour", link: null, timeline: [click(0, "A"), click(10, "B")], problem: null });
     expect(text).toBe('Tour\n\nSteps to reproduce\n1. Click "A" button\n2. Click "B" button');
   });
 });

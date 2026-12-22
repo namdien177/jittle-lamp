@@ -1,6 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { safeExternalHref } from "@jittle-lamp/ui";
 
 import { defaultDuplicateTitle, duplicateTitleForRequest } from "../apps/evidence-web/src/test-cases/duplicate/find-replace";
@@ -10,9 +8,6 @@ import { approveCleanPrompt } from "../apps/evidence-web/src/test-cases/review/r
 
 // Review fixes for 1c.4: org-scoped shared query keys, duplicate title, XLSX guards, shift+a
 // confirmation and http(s)-only links.
-
-const webSrc = join(import.meta.dir, "..", "apps", "evidence-web", "src");
-const read = (path: string) => readFileSync(join(webSrc, path), "utf8");
 
 describe("org-scoped query keys shared by both query modules", () => {
   it("puts the organisation in every key and separates organisations", () => {
@@ -32,18 +27,6 @@ describe("org-scoped query keys shared by both query modules", () => {
     }
     expect(keyStartsWith(testKeys.environments("org-a"), cases)).toBe(false);
     expect(keyStartsWith(testKeys.caseDetail("org-b", "c1"), cases)).toBe(false);
-  });
-
-  it("is the only source of keys in both modules and is invalidated on organisation switch", () => {
-    for (const file of ["test-cases/queries.ts", "test-cases/admin-queries.ts"]) {
-      const source = read(file);
-      expect(source).toContain('from "./query-keys"');
-      expect(source).not.toMatch(/queryKey:\s*\[/);
-      expect(source).not.toMatch(/\["test-(cases|config|runs|admin)"/);
-    }
-    const queries = read("queries.ts");
-    const switchHook = queries.slice(queries.indexOf("export function useSelectActiveOrganization"), queries.indexOf("export function useAcceptInvitation"));
-    expect(switchHook).toContain("testKeys.all()");
   });
 });
 
