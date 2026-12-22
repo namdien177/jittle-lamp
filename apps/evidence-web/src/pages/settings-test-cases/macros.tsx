@@ -10,6 +10,7 @@ import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { EmptyState } from "../../components/ui/empty";
 import { Skeleton } from "../../components/ui/skeleton";
+import { Checkbox } from "../../components/ui/checkbox";
 import { SimpleSelect } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { cn } from "../../lib/cn";
@@ -33,7 +34,7 @@ export function SettingsTestMacrosPage(): React.JSX.Element {
   const remove = useTestAdminMutation((getToken, macroId: string) => testAdminApi.deleteMacro(getToken, macroId), [testAdminKeys.macros]);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
         title="Actions"
@@ -241,7 +242,7 @@ function MacroDialog(props: { macro: TestMacro | null; macros: readonly TestMacr
                 <Input aria-label={`Parameter ${index + 1} name`} value={param.name} className="font-mono text-sm" onChange={(event) => updateParam(index, { name: event.target.value })} />
                 <SimpleSelect size="sm" ariaLabel={`Parameter ${param.name || index + 1} kind`} value={param.kind} onValueChange={(kind) => updateParam(index, { kind })} options={[...kindOptions]} disabled={props.readOnly} />
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={param.required} onChange={(event) => updateParam(index, { required: event.target.checked })} aria-label={`Parameter ${param.name || index + 1} required`} />
+                  <Checkbox checked={param.required} onCheckedChange={(required) => updateParam(index, { required })} aria-label={`Parameter ${param.name || index + 1} required`} />
                   required
                 </label>
                 <Input aria-label={`Parameter ${param.name || index + 1} default`} value={param.default} onChange={(event) => updateParam(index, { default: event.target.value })} />
@@ -286,7 +287,7 @@ function MacroDialog(props: { macro: TestMacro | null; macros: readonly TestMacr
                 <>
                   <p className="text-sm font-semibold text-foreground">
                     {lint.length} lint finding{lint.length === 1 ? "" : "s"}
-                    {lintErrors > 0 ? ` · ${lintErrors} error${lintErrors === 1 ? "" : "s"}` : ""}
+                    {lintErrors > 0 ? `, ${lintErrors} error${lintErrors === 1 ? "" : "s"}` : ""}
                   </p>
                   <LintFindingList findings={lint} />
                 </>

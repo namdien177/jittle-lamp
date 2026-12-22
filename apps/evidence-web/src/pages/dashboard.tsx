@@ -14,7 +14,6 @@ import {
 import { PageBody, PageHeader } from "../components/page";
 import { Button, buttonVariants } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
-import { Badge } from "../components/ui/badge";
 import { EmptyState } from "../components/ui/empty";
 import { Skeleton } from "../components/ui/skeleton";
 import { cn } from "../lib/cn";
@@ -70,7 +69,6 @@ export function DashboardPage(): React.JSX.Element {
   return (
     <>
       <PageHeader
-        eyebrow={activeOrg ? activeOrg.name : "Workspace"}
         title="Dashboard"
         description={`Workspace overview for ${firstName}.`}
         actions={

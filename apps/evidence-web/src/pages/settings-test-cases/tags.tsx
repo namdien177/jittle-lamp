@@ -30,10 +30,10 @@ export function SettingsTestTagsPage(): React.JSX.Element {
   const groups = groupTagsByNamespace(tags.data ?? []);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
       <AdminCard
-        title="Tags"
+        title="Test tags"
         description="Namespaces (team, feature, module, prio) group the test-case sidebar like folders, without the single-parent limit."
         actions={
           canManage ? (
@@ -67,7 +67,7 @@ export function SettingsTestTagsPage(): React.JSX.Element {
                 <React.Fragment key={group.namespace}>
                   <TableRow className="bg-muted/60 hover:bg-muted/60">
                     <TableCell colSpan={4} className="pl-4 font-mono text-xs font-medium text-muted-foreground">
-                      {group.namespace || "free tags"} · {group.tags.length}
+                      {group.namespace || "free tags"}, {group.tags.length}
                     </TableCell>
                   </TableRow>
                   {group.tags.map((tag) => (

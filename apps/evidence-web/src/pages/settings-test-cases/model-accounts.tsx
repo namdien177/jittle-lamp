@@ -198,7 +198,7 @@ export function ModelAccountsCard(props: { canManage: boolean; actModel: string;
                           <TruncatedText className="font-medium text-foreground">{account.label}</TruncatedText>
                           <p className="truncate font-mono text-xs text-muted-foreground">
                             {account.keyConfigured ? `••••${account.keyLast4 ?? ""}` : "no key"}
-                            {account.baseUrl ? ` · ${account.baseUrl}` : ""}
+                            {account.baseUrl ? `, ${account.baseUrl}` : ""}
                           </p>
                           {account.lastErrorMessage && account.lastErrorCode !== null ? (
                             <Hint label={account.lastErrorMessage}>

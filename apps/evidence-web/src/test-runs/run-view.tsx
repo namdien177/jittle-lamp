@@ -342,7 +342,7 @@ function StepStrip(props: { run: TestRunDetail; step: TestRunStep | null; total:
         ? `${run.status === "paused" ? "Paused at" : "Running"} step ${step.ordinal} of ${props.total}`
         : step
           ? run.blockedReason && step.status !== "failed"
-            ? `${stepStripMeta(step, props.total)} · ${run.blockedReason}`
+            ? `${stepStripMeta(step, props.total)}, ${run.blockedReason}`
             : stepStripMeta(step, props.total)
           : run.blockedReason ?? "No steps";
   const spinning = run.status === "queued" || (running && step?.status === "running");
@@ -433,7 +433,7 @@ export function ApiRequestPanel(props: { step: Pick<TestRunStep, "mode" | "ordin
   return (
     <div className="jl-run-api jl-scroll absolute inset-0 z-10 overflow-y-auto bg-background p-4" aria-label={`Requests of step ${props.step.ordinal}`}>
       <p className="mb-2 text-xs text-muted-foreground">
-        {props.items.length} request{props.items.length === 1 ? "" : "s"} · {props.step.mode === "api-replayed" ? "replayed from the API script" : "API replay handed off to the UI"}
+        {props.items.length} request{props.items.length === 1 ? "" : "s"}, {props.step.mode === "api-replayed" ? "replayed from the API script" : "API replay handed off to the UI"}
       </p>
       <ol className="flex flex-col divide-y divide-border rounded-md border border-border text-sm">
         {props.items.map((item) => (

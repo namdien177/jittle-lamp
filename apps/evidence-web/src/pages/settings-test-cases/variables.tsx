@@ -4,7 +4,6 @@ import { Link } from "react-router";
 import { Copy, Eye, EyeOff, FileUp, MoreHorizontal, Pencil, Plus, Search, Trash2, Variable, X } from "lucide-react";
 import type { TestEnvironment } from "@jittle-lamp/shared";
 
-import { SettingsPageTitle } from "../../components/page";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
@@ -85,19 +84,17 @@ export function SettingsTestVariablesPage(): React.JSX.Element {
   const environmentName = (id: string) => environments.find((environment) => environment.id === id)?.name ?? id;
 
   return (
-    <div className="grid gap-5">
-      <SettingsPageTitle
-        title="Variables"
-        description={
-          <>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      <header className="-mb-4 space-y-1">
+        <h2 className="text-base font-semibold tracking-normal">Variables</h2>
+        <p className="max-w-2xl text-sm text-muted-foreground">
             Plaintext values a step reads as <code className="rounded bg-muted px-1 font-mono text-xs">{"{NAME}"}</code>. Each environment keeps its own value. Put passwords and tokens in{" "}
             <Link to={`${testingSettingsBase}/credentials`} className="font-medium text-foreground underline underline-offset-2">
               Credentials
             </Link>
             .
-          </>
-        }
-      />
+        </p>
+      </header>
       {!canManage && !permissions.loading ? <ReadOnlyNotice permission="test_config.manage" /> : null}
 
       {environmentsQuery.isPending ? (

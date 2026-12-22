@@ -1,8 +1,5 @@
 import {
 	AlertTriangle,
-	ArrowRightLeft,
-	Bot,
-	Building2,
 	CalendarClock,
 	Check,
 	Copy,
@@ -11,10 +8,7 @@ import {
 	KeyRound,
 	Plus,
 	ShieldCheck,
-	SlidersHorizontal,
-	Terminal,
 	Trash2,
-	UploadCloud,
 	UserCog,
 } from "lucide-react";
 import type React from "react";
@@ -29,15 +23,10 @@ import {
 } from "../ai-prompt";
 import type { ApiAiAccessToken, ApiAutomationApiToken } from "../api";
 import { useClerk } from "../auth";
-import {
-	PageHeader,
-	SettingsLayout,
-	SettingsNav,
-	type SettingsNavGroup,
-} from "../components/page";
+import { SettingsLayout, SettingsSection, SettingsSections } from "../components/page";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
-import { Card, CardContent } from "../components/ui/card";
+import { Checkbox } from "../components/ui/checkbox";
 import { ConfirmDialog } from "../components/ui/dialog";
 import { Field } from "../components/ui/field";
 import { Input } from "../components/ui/input";
@@ -45,6 +34,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { SimpleSelect } from "../components/ui/select";
 import { apiOrigin } from "../env";
 import { cn } from "../lib/cn";
+import { PersonAvatar } from "../library/recording-bits";
 import {
 	useAccountProfile,
 	useAiAccessTokens,
@@ -284,42 +274,6 @@ function activeTokens<T extends TokenBase>(tokens: T[]): T[] {
 	);
 }
 
-function SettingCard(props: {
-	title: string;
-	description?: string;
-	children: React.ReactNode;
-}): React.JSX.Element {
-	return (
-		<Card className="overflow-hidden">
-			<div className="border-b border-border px-4 py-3">
-				<h2 className="text-sm font-semibold">{props.title}</h2>
-				{props.description ? (
-					<p className="text-sm text-muted-foreground">{props.description}</p>
-				) : null}
-			</div>
-			<CardContent className="p-4">{props.children}</CardContent>
-		</Card>
-	);
-}
-
-const accountSettingsGroups: SettingsNavGroup[] = [
-	{
-		label: "Account",
-		items: [
-			{ to: "/settings", label: "Overview", icon: UserCog, end: true },
-			{ to: "/settings/ai-tokens", label: "AI tokens", icon: Bot },
-			{ to: "/settings/api-tokens", label: "API tokens", icon: UploadCloud },
-		],
-	},
-	{
-		label: "Organisation",
-		items: [
-			{ to: "/settings/migration", label: "Migration", icon: ArrowRightLeft },
-			{ to: "/test-cases/settings", label: "Testing settings", icon: SlidersHorizontal },
-		],
-	},
-];
-
 function TokenWarning(props: { children: React.ReactNode }): React.JSX.Element {
 	return (
 		<div className="flex gap-3 rounded-md border border-warning/35 bg-warning/10 p-3 text-sm text-muted-foreground">
@@ -348,14 +302,14 @@ function CreatedTokenPanel(props: {
 	children: React.ReactNode;
 }): React.JSX.Element {
 	return (
-		<div className="rounded-md border border-primary/30 bg-primary/10 p-3">
-			<div className="mb-2 flex items-center gap-2 text-base font-semibold text-foreground">
+		<div className="rounded-md bg-primary/8 p-3 text-sm">
+			<div className="mb-1 flex items-center gap-2 font-medium text-foreground">
 				<ShieldCheck className="size-4 text-primary" aria-hidden />
 				New token is ready
 			</div>
-			<p className="mb-2 text-base text-muted-foreground">{props.children}</p>
-			<div className="flex items-center gap-2 overflow-hidden rounded-md border border-border bg-muted pl-3 pr-1.5 font-mono text-base">
-				<code className="flex-1 truncate py-2.5 text-muted-foreground">
+			<p className="mb-2 text-muted-foreground">{props.children}</p>
+			<div className="flex items-center gap-2 overflow-hidden rounded-md border border-border bg-background pl-3 pr-1.5 font-mono text-sm">
+				<code className="flex-1 truncate py-2">
 					{props.token}
 				</code>
 				<div className="my-1 flex shrink-0 items-center gap-1">
@@ -405,14 +359,57 @@ function TokenSecret(props: {
 	);
 }
 
+function PermanentTokenOption(props: { isPermanent: boolean; isDisabled: boolean; onChange: (isPermanent: boolean) => void }): React.JSX.Element {
+	return (
+		<label className="flex items-center gap-2 text-sm text-muted-foreground md:col-span-3">
+			<Checkbox checked={props.isPermanent} disabled={props.isDisabled} onCheckedChange={props.onChange} />
+			Never expires
+		</label>
+	);
+}
+
+/** The tokens of one kind, or a line that says there are none. */
+function TokenList<T extends TokenBase>(props: {
+	tokens: T[];
+	isPending: boolean;
+	isRevoking: boolean;
+	emptyText: string;
+	describe: (token: T) => string;
+	onCopy: (token: T) => void;
+	onRevoke: (token: T) => void;
+}): React.JSX.Element {
+	if (props.isPending) return <Skeleton className="m-4 h-12" />;
+	if (props.tokens.length === 0) return <p className="px-4 py-8 text-center text-sm text-muted-foreground">{props.emptyText}</p>;
+	return (
+		<ul className="divide-y divide-border">
+			{props.tokens.map((token) => (
+				<li key={token.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
+					<div className="min-w-0 flex-1 basis-72">
+						<p className="flex items-center gap-2">
+							<span className="truncate font-medium text-foreground">{token.label}</span>
+							<TokenStatusBadge token={token} />
+						</p>
+						<p className="text-muted-foreground">{props.describe(token)}</p>
+						<p className="flex flex-wrap items-center gap-x-4 text-muted-foreground">
+							<TokenSecret token={token} onCopy={() => props.onCopy(token)} />
+							<span>Expires {formatExpiry(token.expiresAt)}</span>
+							<span>Last used {formatDateTime(token.lastUsedAt)}</span>
+						</p>
+					</div>
+					<Button variant="outline" size="sm" disabled={token.revokedAt !== null || props.isRevoking} onClick={() => props.onRevoke(token)}>
+						Revoke
+					</Button>
+				</li>
+			))}
+		</ul>
+	);
+}
+
 export function SettingsPage(): React.JSX.Element {
 	return (
-		<>
-			<PageHeader title="Account" />
-			<SettingsLayout nav={<SettingsNav label="Settings" groups={accountSettingsGroups} />}>
-				<Outlet />
-			</SettingsLayout>
-		</>
+		<SettingsLayout>
+			<Outlet />
+		</SettingsLayout>
 	);
 }
 
@@ -421,15 +418,8 @@ export function SettingsOverviewPage(): React.JSX.Element {
 	const profileQuery = useAccountProfile();
 	const profile = profileQuery.data ?? null;
 	const activeOrg = profile?.organizations.find((org) => org.isActive) ?? null;
+	const name = profile?.user.displayName ?? profile?.user.email ?? "Signed in";
 	const [copied, setCopied] = useState(false);
-
-	const initials = (profile?.user.displayName ?? profile?.user.email ?? "?")
-		.split(" ")
-		.map((part) => part[0])
-		.filter(Boolean)
-		.slice(0, 2)
-		.join("")
-		.toUpperCase();
 
 	const onCopy = (): void => {
 		setCopied(true);
@@ -438,101 +428,67 @@ export function SettingsOverviewPage(): React.JSX.Element {
 	};
 
 	return (
-		<div className="grid gap-4">
-			<SettingCard title="Account">
+		<SettingsSections>
+			<SettingsSection title="Profile">
 				{profileQuery.isPending ? (
-					<Skeleton className="h-12 w-full" />
+					<Skeleton className="h-10 w-full" />
 				) : (
 					<div className="flex items-center gap-3">
 						{profile?.user.imageUrl ? (
-							<img
-								src={profile.user.imageUrl}
-								alt=""
-								className="size-11 rounded-md border border-border object-cover"
-							/>
+							<img src={profile.user.imageUrl} alt="" className="size-10 rounded-full object-cover" />
 						) : (
-							<span className="grid size-11 place-items-center rounded-md border border-border bg-secondary text-base font-semibold">
-								{initials}
-							</span>
+							<PersonAvatar name={name} className="size-10 text-sm" />
 						)}
 						<div className="min-w-0 flex-1">
-							<p className="truncate text-base font-semibold text-foreground">
-								{profile?.user.displayName ?? "Signed in"}
-							</p>
-							<p className="truncate text-base text-muted-foreground">
-								{profile?.user.email ?? "-"}
-							</p>
+							<p className="truncate font-medium text-foreground">{name}</p>
+							<p className="truncate text-sm text-muted-foreground">{profile?.user.email ?? ""}</p>
 						</div>
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={() => clerk.openUserProfile()}
-						>
+						<Button variant="outline" size="sm" onClick={() => clerk.openUserProfile()}>
 							<UserCog aria-hidden />
 							Manage account
 						</Button>
 					</div>
 				)}
-			</SettingCard>
+			</SettingsSection>
 
-			<SettingCard title="Active workspace" description="Upload target.">
+			<SettingsSection title="Active organisation" description="New recordings are uploaded here.">
 				<div className="flex items-center gap-3">
-					<span className="grid size-11 place-items-center rounded-md border border-border bg-secondary text-primary">
-						<Building2 className="size-5" aria-hidden />
-					</span>
+					<PersonAvatar name={activeOrg?.name ?? "?"} className="size-10 rounded-md text-sm" />
 					<div className="min-w-0 flex-1">
-						<p className="truncate text-base font-semibold text-foreground">
-							{activeOrg?.name ?? "No active workspace"}
-						</p>
-						<p className="text-base text-muted-foreground">
-							{profile
-								? `${profile.organizations.length} organisation${profile.organizations.length === 1 ? "" : "s"}`
-								: "-"}
-						</p>
+						<p className="truncate font-medium text-foreground">{activeOrg?.name ?? "No active organisation"}</p>
+						{activeOrg ? <p className="truncate text-sm text-muted-foreground">Your role is {activeOrg.role}</p> : null}
 					</div>
-					{activeOrg ? <Badge variant="brand">{activeOrg.role}</Badge> : null}
-					<Link
-						to="/organisations"
-						className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
-					>
-						Switch
+					<Link to="/organisations" className={buttonVariants({ variant: "outline", size: "sm" })}>
+						Change
 					</Link>
 				</div>
-			</SettingCard>
+			</SettingsSection>
 
-			<SettingCard
-				title="Desktop companion"
-				description="Local capture bridge."
-			>
-				<div className="flex items-center gap-2 overflow-hidden rounded-md border border-border bg-muted pl-3 pr-1.5 font-mono text-base">
-					<Terminal aria-hidden className="size-4 shrink-0 text-primary" />
-					<Hint label={INSTALL_COMMAND}>
-						<code className="flex-1 truncate py-2.5 text-muted-foreground">curl ... | bash</code>
-					</Hint>
-					<button
-						type="button"
-						onClick={onCopy}
-						className="my-1 inline-flex shrink-0 items-center gap-1.5 rounded-md bg-secondary px-2.5 py-1.5 font-medium text-foreground transition-colors hover:bg-muted"
+			<SettingsSection title="Recorders" description="Record from the browser, or from the desktop app on a Mac." bodyClassName="divide-y divide-border p-0">
+				<div className="flex items-center gap-4 px-4 py-3">
+					<p className="min-w-0 flex-1 text-sm font-medium">Browser extension</p>
+					<a
+						href="https://chromewebstore.google.com/detail/ddllejobfkkbmijlflllnnfihfbmhmfh"
+						target="_blank"
+						rel="noreferrer"
+						className={buttonVariants({ variant: "outline", size: "sm" })}
 					>
-						{copied ? (
-							<Check className="size-3.5 text-primary" aria-hidden />
-						) : (
-							<Copy className="size-3.5" aria-hidden />
-						)}
-						{copied ? "Copied" : "Copy"}
-					</button>
+						Get it from the Chrome store
+						<ExternalLink aria-hidden />
+					</a>
 				</div>
-				<a
-					href="https://chromewebstore.google.com/detail/ddllejobfkkbmijlflllnnfihfbmhmfh"
-					target="_blank"
-					rel="noreferrer"
-					className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "mt-3")}
-				>
-					Get the browser extension
-					<ExternalLink aria-hidden />
-				</a>
-			</SettingCard>
-		</div>
+				<div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+					<p className="flex-1 basis-32 text-sm font-medium">Desktop app</p>
+					<code className="min-w-0 max-w-full truncate rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs" title={INSTALL_COMMAND}>
+						{INSTALL_COMMAND}
+					</code>
+					<Button variant="outline" size="sm" onClick={onCopy}>
+						{copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+						{copied ? "Copied" : "Copy command"}
+					</Button>
+				</div>
+			</SettingsSection>
+		</SettingsSections>
 	);
 }
 
@@ -676,10 +632,10 @@ export function SettingsAiTokensPage(): React.JSX.Element {
 	};
 
 	return (
-		<>
-			<SettingCard
-				title="AI access tokens"
-				description="Connect AI evidence debuggers, Codex, or Claude Code."
+		<SettingsSections>
+			<SettingsSection
+				title="New AI token"
+				description="Lets an AI assistant such as Codex or Claude Code open your recordings."
 			>
 				<div className="flex flex-col gap-5">
 					<TokenWarning>
@@ -753,18 +709,7 @@ export function SettingsAiTokensPage(): React.JSX.Element {
 								{createAiToken.isPending ? "Creating..." : "Create token"}
 							</Button>
 						</div>
-						<label className="flex items-center gap-2 text-base text-muted-foreground md:col-span-3">
-							<input
-								type="checkbox"
-								className="size-4 accent-primary"
-								checked={aiTokenPermanent}
-								disabled={createAiToken.isPending}
-								onChange={(event) =>
-									setAiTokenPermanent(event.currentTarget.checked)
-								}
-							/>
-							Permanent token
-						</label>
+						<PermanentTokenOption isPermanent={aiTokenPermanent} isDisabled={createAiToken.isPending} onChange={setAiTokenPermanent} />
 					</form>
 
 					{createdAiToken ? (
@@ -792,100 +737,48 @@ export function SettingsAiTokensPage(): React.JSX.Element {
 							allowed.
 						</CreatedTokenPanel>
 					) : null}
-
-					<div className="overflow-hidden rounded-lg border border-border">
-						{aiTokensQuery.isPending ? (
-							<div className="space-y-2 p-3">
-								<Skeleton className="h-12 w-full" />
-								<Skeleton className="h-12 w-full" />
-							</div>
-						) : aiTokens.length === 0 ? (
-							<div className="flex items-center gap-3 p-4 text-base text-muted-foreground">
-								<span className="grid size-10 place-items-center rounded-lg border border-border bg-secondary">
-									<KeyRound className="size-4" aria-hidden />
-								</span>
-								No AI tokens yet
-							</div>
-						) : (
-							<div className="divide-y divide-border">
-								{aiTokens.map((token) => (
-									<div
-										key={token.id}
-										className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_auto]"
-									>
-										<div className="min-w-0">
-											<div className="flex flex-wrap items-center gap-2">
-												<p className="truncate text-base font-semibold text-foreground">
-													{token.label}
-												</p>
-												<TokenStatusBadge token={token} />
-												<Badge variant="outline">{token.tokenVersion}</Badge>
-												<Badge variant="outline">
-													{token.scopes.includes("mcp") ? "MCP" : "Read only"}
-												</Badge>
-											</div>
-											<div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-base text-muted-foreground">
-												<TokenSecret
-													token={token}
-													onCopy={() => onCopyListedAiToken(token)}
-												/>
-												<span className="inline-flex items-center gap-1.5">
-													<CalendarClock className="size-3.5" aria-hidden />
-													Expires {formatExpiry(token.expiresAt)}
-												</span>
-												<span>Last used {formatDateTime(token.lastUsedAt)}</span>
-											</div>
-											<p className="mt-2 text-base text-muted-foreground">
-												{token.scopes.includes("mcp")
-													? "Can act on evidence with your permissions. Organisation settings are excluded."
-													: "Can fetch evidence sessions for LLM debugging."}
-											</p>
-										</div>
-										<div className="flex items-center justify-end gap-2">
-											<Button
-												variant="destructive"
-												size="sm"
-												disabled={token.revokedAt !== null || revokeAiToken.isPending}
-												onClick={() => setTokenToRevoke(token)}
-											>
-												<Trash2 aria-hidden />
-												Revoke
-											</Button>
-										</div>
-									</div>
-								))}
-							</div>
-						)}
-					</div>
 				</div>
-			</SettingCard>
-			<SettingCard
+			</SettingsSection>
+			<SettingsSection title="Your AI tokens" bodyClassName="p-0">
+				<TokenList
+					tokens={aiTokens}
+					isPending={aiTokensQuery.isPending}
+					isRevoking={revokeAiToken.isPending}
+					emptyText="No AI tokens yet."
+					describe={(token) =>
+						token.scopes.includes("mcp") ? `Acts on recordings with your permissions, not on settings (MCP, ${token.tokenVersion})` : `Reads recordings only (${token.tokenVersion})`
+					}
+					onCopy={onCopyListedAiToken}
+					onRevoke={setTokenToRevoke}
+				/>
+			</SettingsSection>
+			<SettingsSection
 				title="Connect Codex or Claude Code"
 				description="Create a token with MCP access, then run the local MCP command."
 			>
-				<div className="space-y-4 text-base">
+				<div className="space-y-3 text-sm">
 					<p className="text-muted-foreground">
 						Set <code>JL_AI_TOKEN</code> to your token in the environment that
 						starts your client. Install Bun and the Jittle Lamp repository
 						dependencies, then replace the example path with your checkout's
 						absolute path.
 					</p>
-					<details className="rounded-lg border border-border p-4">
-						<summary className="cursor-pointer font-semibold">
+					<details>
+						<summary className="cursor-pointer font-medium">
 							Codex configuration
 						</summary>
-						<p className="mt-3 text-muted-foreground">
+						<p className="mt-2 text-muted-foreground">
 							Add to your Codex config.toml.
 						</p>
 						<pre className="mt-2 overflow-x-auto rounded-md bg-secondary p-3 text-sm">
 							<code>{`[mcp_servers.jittlelamp]\ncommand = "bun"\nargs = ["run", "/absolute/path/jittle-lamp/apps/mcp/src/index.ts"]\nenv_vars = ["JL_AI_TOKEN"]\n\n[mcp_servers.jittlelamp.env]\nJITTLE_LAMP_API_ORIGIN = ${JSON.stringify(mcpApiOrigin)}`}</code>
 						</pre>
 					</details>
-					<details className="rounded-lg border border-border p-4">
-						<summary className="cursor-pointer font-semibold">
+					<details>
+						<summary className="cursor-pointer font-medium">
 							Claude Code configuration
 						</summary>
-						<p className="mt-3 text-muted-foreground">
+						<p className="mt-2 text-muted-foreground">
 							Add to your project's .mcp.json.
 						</p>
 						<pre className="mt-2 overflow-x-auto rounded-md bg-secondary p-3 text-sm">
@@ -916,7 +809,7 @@ export function SettingsAiTokensPage(): React.JSX.Element {
 						<ExternalLink aria-hidden />
 					</a>
 				</div>
-			</SettingCard>
+			</SettingsSection>
 			<ConfirmDialog
 				open={Boolean(tokenToRevoke)}
 				title="Revoke AI token"
@@ -931,7 +824,7 @@ export function SettingsAiTokensPage(): React.JSX.Element {
 				onConfirm={onConfirmRevokeAiToken}
 				onCancel={() => setTokenToRevoke(null)}
 			/>
-		</>
+		</SettingsSections>
 	);
 }
 
@@ -1090,16 +983,14 @@ export function SettingsApiTokensPage(): React.JSX.Element {
 	};
 
 	return (
-		<>
-			<SettingCard
-				title="API tokens"
-				description="Use from CLI or external automation to upload evidence ZIP files."
+		<SettingsSections>
+			<SettingsSection
+				title="New API token"
+				description="Lets a script or CI job upload recordings."
 			>
 				<div className="flex flex-col gap-5">
 					<TokenWarning>
-						This token can create evidence in the active workspace. Uploaded ZIPs
-						must be 20 MB or less and contain only the standard archive and video
-						files.
+						This token can create evidence in the active organisation.
 					</TokenWarning>
 
 					<form
@@ -1140,18 +1031,7 @@ export function SettingsApiTokensPage(): React.JSX.Element {
 								{createApiToken.isPending ? "Creating..." : "Create token"}
 							</Button>
 						</div>
-						<label className="flex items-center gap-2 text-base text-muted-foreground md:col-span-3">
-							<input
-								type="checkbox"
-								className="size-4 accent-primary"
-								checked={apiTokenPermanent}
-								disabled={createApiToken.isPending}
-								onChange={(event) =>
-									setApiTokenPermanent(event.currentTarget.checked)
-								}
-							/>
-							Permanent token
-						</label>
+						<PermanentTokenOption isPermanent={apiTokenPermanent} isDisabled={createApiToken.isPending} onChange={setApiTokenPermanent} />
 					</form>
 
 					{createdApiToken ? (
@@ -1178,112 +1058,39 @@ export function SettingsApiTokensPage(): React.JSX.Element {
 							Use this as a Bearer token when uploading automation evidence.
 						</CreatedTokenPanel>
 					) : null}
-
-					<div className="rounded-md border border-border bg-muted p-3">
-						<div className="mb-2 flex items-center gap-2 text-base font-semibold">
-							<FileArchive className="size-4 text-primary" aria-hidden />
-							ZIP format
-						</div>
-						<div className="grid gap-2 text-base text-muted-foreground sm:grid-cols-3">
-							<span>Max size: 20 MB</span>
-							<span>session.archive.json</span>
-							<span>recording.webm or recording.mp4</span>
-						</div>
-					</div>
-
-					<div className="overflow-hidden rounded-md border border-border bg-muted">
-						<div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-3 py-2">
-							<div className="min-w-0">
-								<div className="text-base font-semibold">
-									session.archive.json standard
-								</div>
-								<p className="text-base text-muted-foreground">
-									Validated as schemaVersion 3, 4 or 5. Include this file with
-									recording.webm or recording.mp4 in the upload ZIP.
-								</p>
-							</div>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={onCopyArchiveStandard}
-							>
-								{copiedArchiveStandard ? (
-									<Check aria-hidden />
-								) : (
-									<Copy aria-hidden />
-								)}
-								{copiedArchiveStandard ? "Copied" : "Copy interface"}
-							</Button>
-						</div>
-						<pre className="max-h-[32rem] overflow-auto p-3 text-base leading-relaxed text-muted-foreground jl-scroll">
-							<code>{SESSION_ARCHIVE_STANDARD}</code>
-						</pre>
-					</div>
-
-					<div className="overflow-hidden rounded-lg border border-border">
-						{apiTokensQuery.isPending ? (
-							<div className="space-y-2 p-3">
-								<Skeleton className="h-12 w-full" />
-								<Skeleton className="h-12 w-full" />
-							</div>
-						) : apiTokens.length === 0 ? (
-							<div className="flex items-center gap-3 p-4 text-base text-muted-foreground">
-								<span className="grid size-10 place-items-center rounded-lg border border-border bg-secondary">
-									<KeyRound className="size-4" aria-hidden />
-								</span>
-								No API tokens yet
-							</div>
-						) : (
-							<div className="divide-y divide-border">
-								{apiTokens.map((token) => (
-									<div
-										key={token.id}
-										className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_auto]"
-									>
-										<div className="min-w-0">
-											<div className="flex flex-wrap items-center gap-2">
-												<p className="truncate text-base font-semibold text-foreground">
-													{token.label}
-												</p>
-												<TokenStatusBadge token={token} />
-												<Badge variant="outline">
-													{orgNameById.get(token.orgId) ?? "Workspace"}
-												</Badge>
-											</div>
-											<div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-base text-muted-foreground">
-												<TokenSecret
-													token={token}
-													onCopy={() => onCopyListedApiToken(token)}
-												/>
-												<span className="inline-flex items-center gap-1.5">
-													<CalendarClock className="size-3.5" aria-hidden />
-													Expires {formatExpiry(token.expiresAt)}
-												</span>
-												<span>Last used {formatDateTime(token.lastUsedAt)}</span>
-											</div>
-											<p className="mt-2 text-base text-muted-foreground">
-												Scopes: {token.scopes.join(", ") || "none"}
-											</p>
-										</div>
-										<div className="flex items-center justify-end gap-2">
-											<Button
-												variant="destructive"
-												size="sm"
-												disabled={token.revokedAt !== null || revokeApiToken.isPending}
-												onClick={() => setTokenToRevoke(token)}
-											>
-												<Trash2 aria-hidden />
-												Revoke
-											</Button>
-										</div>
-									</div>
-								))}
-							</div>
-						)}
-					</div>
 				</div>
-			</SettingCard>
+			</SettingsSection>
+			<SettingsSection title="Your API tokens" bodyClassName="p-0">
+				<TokenList
+					tokens={apiTokens}
+					isPending={apiTokensQuery.isPending}
+					isRevoking={revokeApiToken.isPending}
+					emptyText="No API tokens yet."
+					describe={(token) => `Uploads to ${orgNameById.get(token.orgId) ?? "an organisation"} (${token.scopes.join(", ") || "no scopes"})`}
+					onCopy={onCopyListedApiToken}
+					onRevoke={setTokenToRevoke}
+				/>
+			</SettingsSection>
+			<SettingsSection
+				title="What to upload"
+				description="One ZIP of at most 20 MB with session.archive.json, and recording.webm or recording.mp4."
+				bodyClassName="p-0"
+				actions={
+					<Button type="button" variant="outline" size="sm" onClick={onCopyArchiveStandard}>
+						{copiedArchiveStandard ? <Check aria-hidden /> : <Copy aria-hidden />}
+						{copiedArchiveStandard ? "Copied" : "Copy the types"}
+					</Button>
+				}
+			>
+				<details>
+					<summary className="cursor-pointer px-4 py-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+						The types of session.archive.json (schemaVersion 3, 4 or 5)
+					</summary>
+					<pre className="jl-scroll max-h-[32rem] overflow-auto border-t border-border bg-muted/50 p-4 text-xs leading-relaxed text-muted-foreground">
+						<code>{SESSION_ARCHIVE_STANDARD}</code>
+					</pre>
+				</details>
+			</SettingsSection>
 			<ConfirmDialog
 				open={Boolean(tokenToRevoke)}
 				title="Revoke API token"
@@ -1298,7 +1105,7 @@ export function SettingsApiTokensPage(): React.JSX.Element {
 				onConfirm={onConfirmRevokeApiToken}
 				onCancel={() => setTokenToRevoke(null)}
 			/>
-		</>
+		</SettingsSections>
 	);
 }
 
@@ -1358,8 +1165,8 @@ export function SettingsMigrationPage(): React.JSX.Element {
 		toast.error(title, mutationError(error));
 
 	return (
-		<div className="grid gap-4">
-			<SettingCard title="Receive data" description="Create a one-time code valid for 15 minutes.">
+		<SettingsSections>
+			<SettingsSection title="Receive data" description="Create a one-time code valid for 15 minutes.">
 				<div className="grid gap-3">
 					{receiverCode ? (
 						<div className="grid gap-2 rounded-md border border-border bg-muted p-3 font-mono text-sm">
@@ -1394,9 +1201,9 @@ export function SettingsMigrationPage(): React.JSX.Element {
 						</div>
 					))}
 				</div>
-			</SettingCard>
+			</SettingsSection>
 
-			<SettingCard title="Send active organisation" description="Check compatibility before redeeming a receiver code.">
+			<SettingsSection title="Send active organisation" description="Check compatibility before redeeming a receiver code.">
 				{canSend && activeOrg ? (
 					<div className="grid gap-3">
 						<div className="grid gap-3 md:grid-cols-2">
@@ -1427,15 +1234,15 @@ export function SettingsMigrationPage(): React.JSX.Element {
 						{compatibility ? (
 							<div className="rounded-md border border-success/35 bg-success/10 p-3 text-sm">
 								<p className="font-semibold">Compatible Jittle Lamp {compatibility.applicationVersion}</p>
-								<p className="text-muted-foreground">Protocol {compatibility.protocolVersion} · {compatibility.features.join(", ")}</p>
+								<p className="text-muted-foreground">Protocol {compatibility.protocolVersion}, {compatibility.features.join(", ")}</p>
 							</div>
 						) : null}
 					</div>
 				) : <p className="text-sm text-muted-foreground">Select a team organisation where you are an admin.</p>}
-			</SettingCard>
+			</SettingsSection>
 
 			{status?.link ? (
-				<SettingCard title="Current link" description={`${status.link.remoteApiOrigin} · ${status.link.state}`}>
+				<SettingsSection title="Current link" description={`${status.link.remoteApiOrigin}, ${status.link.state}`}>
 					<div className="grid gap-4">
 						{run ? (
 							<div className="grid gap-3">
@@ -1452,12 +1259,12 @@ export function SettingsMigrationPage(): React.JSX.Element {
 							{actions.canSync ? <Button disabled={busy} onClick={() => startRun.mutate({ orgId, kind: "delta" }, { onError: reportError("Unable to sync changes") })}>Sync changes</Button> : null}
 							{actions.canRetry && run ? <><Button disabled={busy} onClick={() => runAction.mutate({ orgId, runId: run.id, action: "retry" }, { onError: reportError("Unable to retry") })}>Retry</Button><Button variant="outline" disabled={busy} onClick={() => runAction.mutate({ orgId, runId: run.id, action: "retry", override: true }, { onError: reportError("Unable to override retry") })}>Retry with override</Button></> : null}
 						</div>
-						{actions.canFinalize ? <label className="flex items-center gap-2 rounded-md border border-warning/35 bg-warning/10 p-3 text-sm"><input type="checkbox" checked={finalizeConfirmed} onChange={(event) => setFinalizeConfirmed(event.currentTarget.checked)} />I understand the source becomes read-only.<Button className="ml-auto" disabled={!finalizeConfirmed || busy} onClick={() => finalize.mutate(orgId, { onError: reportError("Unable to finalize") })}>Finalize</Button></label> : null}
+						{actions.canFinalize ? <label className="flex items-center gap-2 rounded-md border border-warning/35 bg-warning/10 p-3 text-sm"><Checkbox checked={finalizeConfirmed} onCheckedChange={setFinalizeConfirmed} />I understand the source becomes read-only.<Button className="ml-auto" disabled={!finalizeConfirmed || busy} onClick={() => finalize.mutate(orgId, { onError: reportError("Unable to finalize") })}>Finalize</Button></label> : null}
 						{actions.canAbortFinalization ? <Button variant="outline" disabled={busy} onClick={() => abort.mutate(orgId, { onError: reportError("Unable to abort finalization") })}>Abort finalization</Button> : null}
 						{actions.canBreak ? <div className="grid gap-2 rounded-md border border-destructive/35 p-3"><Field label={`Type ${activeOrg?.name} to unlock the source`} htmlFor="break-migration"><Input id="break-migration" value={breakConfirmation} onChange={(event) => setBreakConfirmation(event.target.value)} /></Field><Button variant="destructive" disabled={breakConfirmation !== activeOrg?.name || busy} onClick={() => breakLink.mutate(orgId, { onSuccess: () => setBreakConfirmation(""), onError: reportError("Unable to break migration") })}>Break migration</Button></div> : null}
 					</div>
-				</SettingCard>
+				</SettingsSection>
 			) : null}
-		</div>
+		</SettingsSections>
 	);
 }

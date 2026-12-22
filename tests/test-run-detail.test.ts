@@ -327,7 +327,7 @@ describe("API steps and reuse on the run page", () => {
 
   test("the request panel lists method, path, status, duration, the mutation badge and the error", () => {
     const html = renderToStaticMarkup(React.createElement(ApiRequestPanel, { step: { mode: "api-handoff", ordinal: 4 }, items: apiRequestItemsOf({ requests: { count: 2, mutations: 1, items } }) }));
-    expect(html).toContain("2 requests · API replay handed off to the UI");
+    expect(html).toContain("2 requests, API replay handed off to the UI");
     expect(html.indexOf("/api/records</span>")).toBeLessThan(html.indexOf("/api/records/abc"));
     expect(html).toContain("500");
     expect(html).toContain("40 ms");

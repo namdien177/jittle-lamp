@@ -11,6 +11,7 @@ import { EmptyState } from "../components/ui/empty";
 import { Skeleton } from "../components/ui/skeleton";
 import { Hint } from "../components/ui/tooltip";
 import { UploadEvidenceButton } from "../components/upload-evidence-button";
+import { isReadOnlyOrganisation } from "../components/workspace/workspace-shell";
 import { downloadEvidenceAsZip } from "../download-evidence";
 import { cn } from "../lib/cn";
 import { LibraryFooter, SelectionBar } from "../library/library-footer";
@@ -272,7 +273,7 @@ export function EvidenceLibraryPage(): React.JSX.Element {
             <Link to="/quick-view" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden sm:inline-flex")}>
               <Archive aria-hidden /> Open a local ZIP
             </Link>
-            <UploadEvidenceButton label="Upload" />
+            {isReadOnlyOrganisation(activeOrg) ? null : <UploadEvidenceButton label="Upload" />}
           </>
         }
       />

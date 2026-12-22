@@ -143,11 +143,6 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
   return (
     <>
       <PageHeader
-        eyebrow={
-          <Link to="/test-cases" className="hover:text-foreground">
-            Test cases
-          </Link>
-        }
         title={
           <span className="flex items-center gap-3">
             Review queue
@@ -180,14 +175,14 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
         ) : items.length === 0 ? (
           <EmptyState icon={<Inbox aria-hidden />} title="Nothing to review" description="Imports and AI generations land here before they become runnable." action={<Link to="/test-cases/import" className="font-semibold text-primary hover:underline">Import test cases</Link>} />
         ) : (
-          <div className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
+          <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
             <div
               ref={listRef}
               role="listbox"
               aria-label="Cases waiting for review"
               aria-activedescendant={state.selectedId ? `review-${state.selectedId}` : undefined}
               tabIndex={0}
-              className="jl-scroll grid max-h-[calc(100vh-14rem)] grid-cols-[minmax(0,1fr)] content-start gap-1 overflow-y-auto rounded-md border border-border bg-card p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/55"
+              className="jl-scroll grid max-h-[calc(100vh-14rem)] grid-cols-[minmax(0,1fr)] content-start gap-0.5 overflow-y-auto rounded-lg border border-border bg-card p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/55"
             >
               {items.map((item) => {
                 const active = item.id === state.selectedId;
@@ -199,12 +194,12 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
                     role="option"
                     aria-selected={active}
                     onClick={() => dispatch({ type: "select", id: item.id })}
-                    className={cn("flex cursor-pointer items-start justify-between gap-2 rounded-md px-3 py-2", active ? "bg-secondary shadow-soft" : "hover:bg-muted")}
+                    className={cn("flex cursor-pointer items-start justify-between gap-2 rounded-md px-3 py-2", active ? "bg-accent" : "hover:bg-muted")}
                   >
                     <span className="min-w-0 flex-1">
                       <TruncatedText className="text-sm font-medium text-foreground">{item.title || "Untitled"}</TruncatedText>
                       <span className="block font-mono text-xs text-muted-foreground">
-                        {item.key} · {item.source} · {item.stepCount} steps
+                        {item.key}, {item.source}, {item.stepCount} steps
                       </span>
                     </span>
                     <span className="shrink-0">
@@ -220,10 +215,10 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
                 detail.isError ? <ErrorNote error={detail.error} /> : <Skeleton className="h-96" />
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-4 py-3">
-                    <div className="mr-auto min-w-0">
+                  <div className="flex flex-wrap items-start gap-x-2 gap-y-3 pb-2">
+                    <div className="mr-auto min-w-0 flex-1 basis-80">
                       <p className="font-mono text-xs text-muted-foreground">{detail.data.key}</p>
-                      <h2 className="truncate font-display text-lg font-bold">{detail.data.title}</h2>
+                      <h2 className="text-lg font-semibold tracking-tight">{detail.data.title}</h2>
                     </div>
                     <Button size="sm" className={pressable} disabled={!canApprove || bulk.isPending} onClick={() => execute("approve")}>
                       <Check aria-hidden />
@@ -269,7 +264,7 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
                       />
                       <div className="flex items-center justify-end gap-2">
                         <span className="mr-auto text-xs text-muted-foreground">
-                          <Kbd>⌘⏎</Kbd> reject · <Kbd>Esc</Kbd> cancel
+                          <Kbd>⌘⏎</Kbd> reject, <Kbd>Esc</Kbd> cancel
                         </span>
                         <Button variant="ghost" size="sm" onClick={() => execute("cancel")}>
                           Cancel
@@ -281,11 +276,11 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
                     </form>
                   ) : null}
 
-                  <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                    <AdminCard title="Transcript" description={`${detail.data.lint.length} lint finding${detail.data.lint.length === 1 ? "" : "s"} · version ${detail.data.transcriptVersion}`}>
-                      <TranscriptView transcript={detail.data.transcript} findings={detail.data.lint} label={`Transcript of ${detail.data.key}`} />
+                  <div className="grid gap-x-6 gap-y-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <AdminCard title="Transcript" description={`${detail.data.lint.length} finding${detail.data.lint.length === 1 ? "" : "s"}, version ${detail.data.transcriptVersion}`} bodyClassName="p-0">
+                      <TranscriptView className="rounded-none border-0 bg-transparent" transcript={detail.data.transcript} findings={detail.data.lint} label={`Transcript of ${detail.data.key}`} />
                     </AdminCard>
-                    <AdminCard title="Source" description={`${sourceLabel[detail.data.source]} · created ${formatRelativeTime(detail.data.createdAt)}`}>
+                    <AdminCard title="Source" description={`${sourceLabel[detail.data.source]}, created ${formatRelativeTime(detail.data.createdAt)}`}>
                       <dl className="grid gap-3 text-sm">
                         {detail.data.sourceRef ? (
                           <div>
@@ -369,7 +364,7 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
                     </AdminCard>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    <Kbd>j</Kbd> <Kbd>k</Kbd> move · <Kbd>a</Kbd> approve · <Kbd>x</Kbd> reject · <Kbd>e</Kbd> edit · <Kbd>⇧A</Kbd> approve all without warnings
+                    <Kbd>j</Kbd> <Kbd>k</Kbd> move, <Kbd>a</Kbd> approve, <Kbd>x</Kbd> reject, <Kbd>e</Kbd> edit, <Kbd>⇧A</Kbd> approve all without warnings
                   </p>
                 </>
               )}

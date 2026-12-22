@@ -107,7 +107,7 @@ export function RecordingTagsDialog(props: { recording: ApiEvidenceSummary; tags
       footer={<DialogButtons action="Save" busyAction="Saving" busy={updateTags.isPending} disabled={loading} onCancel={onClose} onSubmit={submit} />}
     >
       {loading ? <Skeleton className="h-24 w-full" /> : null}
-      {!loading && tags.length === 0 ? <p className="text-sm text-muted-foreground">Your organisation has no tags yet. Add them in Settings, under Options.</p> : null}
+      {!loading && tags.length === 0 ? <p className="text-sm text-muted-foreground">Your organisation has no tags yet. Add them in Settings, under Recording tags.</p> : null}
       <div className="-mx-2 grid">
         {tags.map((tag) => (
           <label key={tag.id} className="flex h-9 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-accent">

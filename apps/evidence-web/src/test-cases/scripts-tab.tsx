@@ -63,7 +63,7 @@ export function ScriptsTab(props: { detail: TestCaseDetail }): React.JSX.Element
                   </Badge>
                   <span className="font-mono">v{script.version}</span>
                   <span>{script.environmentId ? envNames.get(script.environmentId) ?? script.environmentId : "any environment"}</span>
-                  <span>replayed {script.verifiedCount}× · last {formatRelative(script.lastReplayedAt)}</span>
+                  <span>replayed {script.verifiedCount}×, last {formatRelative(script.lastReplayedAt)}</span>
                   {script.recordedFromRunId ? (
                     <Link to={`/test-runs/${encodeURIComponent(script.recordedFromRunId)}`} className="underline-offset-2 hover:underline">
                       recorded in run
