@@ -402,6 +402,12 @@ describe("AI evidence context", () => {
 			expect(debug.recording).toEqual({
 				page: { url: "https://app.example.test/classes", title: "Classes" },
 				recorder: "e2e-runner",
+				testRun: {
+					environment: "local",
+					testCaseKey: null,
+					testCaseId: null,
+					runId: null,
+				},
 				startedAt: at(0),
 				durationMs: 40_000,
 				counts: { actions: 2, requests: 2, console: 1, problems: 2 },

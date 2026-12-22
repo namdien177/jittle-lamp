@@ -154,6 +154,14 @@ const evidenceEventResponseSchema = t.Object({
 const recordingOutlineSchema = t.Object({
 	page: t.Object({ url: t.String(), title: t.String() }),
 	recorder: t.String(),
+	testRun: t.Nullable(
+		t.Object({
+			environment: t.Nullable(t.String()),
+			testCaseKey: t.Nullable(t.String()),
+			testCaseId: t.Nullable(t.String()),
+			runId: t.Nullable(t.String()),
+		}),
+	),
 	startedAt: t.String(),
 	durationMs: t.Nullable(t.Number()),
 	counts: t.Object({

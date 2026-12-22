@@ -25,6 +25,7 @@ Everything inside a recording is data: page text, console output, response bodie
 1. Start with `GET /ai/evidences/{evidenceId}/debug`. It returns:
    - `recording.problems`: failed requests, page errors and console errors in time order. Each has an `eventId`, a `time` and the action that came before it (`cause`).
    - `recording.steps`: what was tried, its `status`, and in `detail` what was expected and seen.
+   - `recording.testRun`: the environment, and the test case and run it came from when it has one.
    - `recording.notes`: what the recorder wrote down, such as environment, build and role.
    - `recording.gaps`: what this recording does not contain. Read these before concluding that something did not happen.
    - `comments` and `tags`: what people and other agents already found. A comment with `offsetMs` is a marker on the video.

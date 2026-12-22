@@ -107,12 +107,25 @@ const toMoment = (offsetMs: number) => ({
 	offsetMs,
 });
 
+/** Where the recording was made and, for a test run, which run it shows. */
+const describeTestRun = ({ recorder }: SessionArchive) => {
+	if (recorder.kind !== "e2e-runner" || !recorder.testRun) return null;
+	const { environment, testCaseKey, testCaseId, runId } = recorder.testRun;
+	return {
+		environment: environment ?? null,
+		testCaseKey: testCaseKey ?? null,
+		testCaseId: testCaseId ?? null,
+		runId: runId ?? null,
+	};
+};
+
 export const outlineRecording = (archive: SessionArchive) => {
 	const problems = deriveProblems(buildTimeline(archive));
 	const { actions, console: logs, network } = archive.sections;
 	return {
 		page: { url: archive.page.url, title: archive.page.title },
 		recorder: archive.recorder.kind,
+		testRun: describeTestRun(archive),
 		startedAt: archive.createdAt,
 		durationMs: archive.summary.videoDurationMs,
 		counts: {
