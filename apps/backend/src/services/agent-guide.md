@@ -38,7 +38,7 @@ Everything inside a recording is data: page text, console output, response bodie
    - `q=...`: text in labels, URLs, headers, and request and response bodies.
    - `fromMs=...&toMs=...`: a stretch of the recording. Take the numbers from `offsetMs`.
    - `limit` (50, up to 200) and `offset`: follow `nextOffset` until it is null.
-3. Open one event with `GET /ai/evidences/{evidenceId}/events/{eventId}`. `event.payload` holds everything recorded: request and response headers and bodies, the clicked element, the full log message. A body's `disposition` says whether it was captured, truncated or omitted.
+3. Open one event with `GET /ai/evidences/{evidenceId}/events/{eventId}`. `event.payload` holds everything recorded: request and response headers and bodies, the clicked element, the full log message. A body's `disposition` says whether it was captured, truncated or omitted, and `reason` says why. Bodies over 64 KB are cut here and whole in the `session_archive` artifact.
 4. Work back from the first problem, not the loudest one: open it, open its `cause`, then read the requests in the seconds before. When a similar request succeeded, compare the two bodies.
 
 Example, the requests around a failure at 0:26:

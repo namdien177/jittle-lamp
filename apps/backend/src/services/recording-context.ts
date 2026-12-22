@@ -16,6 +16,8 @@ import {
 
 const MAX_LABEL_LENGTH = 300;
 const MAX_OUTLINE_ROWS = 200;
+// Automation uploads keep bodies of any size; one of them would fill an agent's context.
+const MAX_BODY_CHARACTERS = 64 * 1024;
 const STEP_TAG_PREFIX = "step:";
 
 export type RecordingGap = { code: string; message: string };
@@ -30,6 +32,7 @@ export type EventFilter = {
 };
 
 type NetworkEntry = SessionArchive["sections"]["network"][number];
+type RequestBody = NetworkEntry["payload"]["request"]["body"];
 
 const isApiCall = (entry: NetworkEntry): boolean =>
 	entry.subtype === "xhr" || entry.subtype === "fetch";
@@ -195,6 +198,29 @@ export const listRecordingEvents = (
 		.map(describeEvent);
 };
 
+const shortenBody = (body: RequestBody): RequestBody => {
+	if (!body?.value || body.value.length <= MAX_BODY_CHARACTERS) return body;
+	return {
+		...body,
+		disposition: "truncated",
+		value: body.value.slice(0, MAX_BODY_CHARACTERS),
+		reason:
+			"Shortened in this answer. The session_archive artifact has the whole body.",
+	};
+};
+
+const shortenBodies = (payload: TimelineItem["payload"]) => {
+	if (payload.kind !== "network") return payload;
+	const { request, response } = payload;
+	return {
+		...payload,
+		request: { ...request, body: shortenBody(request.body) },
+		...(response
+			? { response: { ...response, body: shortenBody(response.body) } }
+			: {}),
+	};
+};
+
 export const readRecordingEvent = (
 	archive: SessionArchive,
 	eventId: string,
@@ -208,6 +234,6 @@ export const readRecordingEvent = (
 		at: item.at,
 		tab: item.tab ?? null,
 		tags: item.tags ?? [],
-		payload: item.payload,
+		payload: shortenBodies(item.payload),
 	};
 };

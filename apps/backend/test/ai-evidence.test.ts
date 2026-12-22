@@ -589,6 +589,57 @@ describe("AI evidence context", () => {
 			});
 		});
 
+		it.each([
+			[64 * 1024, "captured", null],
+			[64 * 1024 + 1, "truncated", "session_archive"],
+		])(
+			"with a body of %d characters says %s",
+			async (length, disposition, reason) => {
+				const [save] = fullArchive.sections.network.slice(-1);
+				if (!save?.payload.response) throw new Error("Expected a response");
+				const uploaded = await upload({
+					...fullArchive,
+					sessionId: `agent-run-body-${length}`,
+					sections: {
+						...fullArchive.sections,
+						network: [
+							{
+								...save,
+								payload: {
+									...save.payload,
+									response: {
+										...save.payload.response,
+										body: {
+											disposition: "captured",
+											value: "x".repeat(length),
+										},
+									},
+								},
+							},
+						],
+					},
+				});
+				const response = await call(
+					`/ai/evidences/${uploaded.evidence.id}/events/net-save`,
+					{ token: account.readOnlyToken },
+				);
+				const { event } = (await response.json()) as {
+					event: {
+						payload: {
+							response: {
+								body: { disposition: string; value: string; reason?: string };
+							};
+						};
+					};
+				};
+				const { body } = event.payload.response;
+				expect(body.disposition).toBe(disposition);
+				expect(body.value).toHaveLength(64 * 1024);
+				if (reason === null) expect(body.reason).toBeUndefined();
+				if (reason !== null) expect(body.reason).toContain(reason);
+			},
+		);
+
 		it("answers 404 for an event that is not in the recording", async () => {
 			const response = await call(
 				`/ai/evidences/${evidenceId}/events/net-unknown`,
