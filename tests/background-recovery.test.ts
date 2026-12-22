@@ -802,6 +802,48 @@ describe("background recovery", () => {
     expect(chromeHarness.getLocalValue("jittle-lamp.cloud-auth-extension-session")).toBeTruthy();
   });
 
+  test("stays signed in after approval when the computer clock is ahead of the server", async () => {
+    const tenMinutes = 10 * 60;
+    const cases = [
+      { clockAheadMs: 15 * 60 * 1000 },
+      // Ahead by more than the 30-day token lifetime.
+      { clockAheadMs: 40 * 24 * 60 * 60 * 1000 }
+    ];
+
+    for (const { clockAheadMs } of cases) {
+      await backgroundTest.resetForTests();
+      chromeHarness.reset();
+      const serverNow = Date.now() - clockAheadMs;
+      const tokenLifetimeSeconds = 30 * 24 * 60 * 60;
+      queueApprovedSignIn({
+        flowExpiresAt: serverNow + tenMinutes * 1000,
+        flowExpiresInSeconds: tenMinutes,
+        tokenExpiresAt: serverNow + tokenLifetimeSeconds * 1000,
+        tokenExpiresInSeconds: tokenLifetimeSeconds
+      });
+
+      const status = await signInAndReadCloudStatus();
+
+      expect(status).toBe("signed-in");
+      expect(chromeHarness.getLocalValue("jittle-lamp.cloud-auth-extension-session")).toBeTruthy();
+    }
+  });
+
+  test("drops a sign-in request once its lifetime has passed", async () => {
+    queueApprovedSignIn({
+      flowExpiresAt: Date.now(),
+      flowExpiresInSeconds: 0,
+      tokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      tokenExpiresInSeconds: 60 * 60
+    });
+
+    const status = await signInAndReadCloudStatus();
+
+    expect(status).toBe("signed-out");
+    expect(chromeHarness.getLocalValue("jittle-lamp.cloud-auth-extension-session")).toBeUndefined();
+    expect(chromeHarness.getLocalValue("jittle-lamp.cloud-auth-pending-flow")).toBeUndefined();
+  });
+
   test("uses the validated extension auth cache when storage briefly disappears during stop export", async () => {
     const token = createExtensionSessionToken();
     await chrome.storage.local.set({
@@ -1302,6 +1344,37 @@ function hasMessageType(message: unknown, type: string): boolean {
   );
 }
 
+function queueApprovedSignIn(times: {
+  flowExpiresAt: number;
+  flowExpiresInSeconds: number;
+  tokenExpiresAt: number;
+  tokenExpiresInSeconds: number;
+}): void {
+  const apiOrigin = "https://jl-api.monthlyparty.com";
+  chromeHarness.queueFetchResponse(`${apiOrigin}/extension-auth/flows`, {
+    deviceCode: "device-clock",
+    verificationUriComplete: "https://jittlelamp.dev/extension-auth?user_code=CLCK-1234",
+    expiresAt: times.flowExpiresAt,
+    expiresInSeconds: times.flowExpiresInSeconds,
+    intervalSeconds: 5
+  });
+  chromeHarness.queueFetchResponse(`${apiOrigin}/extension-auth/flows/device-clock`, {
+    status: "approved",
+    accessToken: createExtensionSessionToken(),
+    expiresAt: times.tokenExpiresAt,
+    expiresInSeconds: times.tokenExpiresInSeconds
+  });
+}
+
+async function signInAndReadCloudStatus(): Promise<string | undefined> {
+  await chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-start-cloud-sign-in" });
+  // Let the first poll store its result, then read the state as a restarted extension would.
+  await Bun.sleep(10);
+  await backgroundTest.resetForTests({ preserveStorage: true });
+  const result = await chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-get-state" });
+  return (result.response as { state: { cloud: { status: string } } } | undefined)?.state.cloud.status;
+}
+
 function createExtensionSessionToken(options: { expiresInSeconds?: number } = {}): string {
   return [
     base64UrlJson({ alg: "none", typ: "JWT" }),
@@ -1531,6 +1604,7 @@ function createChromeHarness() {
 
         return { ...tab };
       },
+      async create(): Promise<void> {},
       async query(): Promise<chrome.tabs.Tab[]> {
         return [...tabsById.values()].map((tab) => ({ ...tab }));
       },

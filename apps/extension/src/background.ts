@@ -3722,14 +3722,15 @@ async function startCloudSignInFlow(): Promise<void> {
   const payload = await response.json() as {
     deviceCode?: unknown;
     verificationUriComplete?: unknown;
-    expiresAt?: unknown;
+    expiresInSeconds?: unknown;
     intervalSeconds?: unknown;
   };
+  const expiresAt = expirationFromNowMs(payload.expiresInSeconds);
 
   if (
     typeof payload.deviceCode !== "string" ||
     typeof payload.verificationUriComplete !== "string" ||
-    typeof payload.expiresAt !== "number"
+    expiresAt === undefined
   ) {
     throw new Error("Extension sign-in response was invalid.");
   }
@@ -3737,7 +3738,7 @@ async function startCloudSignInFlow(): Promise<void> {
   pendingCloudAuthFlow = {
     deviceCode: payload.deviceCode,
     verificationUriComplete: payload.verificationUriComplete,
-    expiresAt: payload.expiresAt,
+    expiresAt,
     intervalSeconds: typeof payload.intervalSeconds === "number" ? payload.intervalSeconds : 5,
     startedAt: new Date().toISOString()
   };
@@ -3792,6 +3793,7 @@ async function pollCloudSignInFlow(
     refreshToken?: unknown;
     refreshExpiresAt?: unknown;
     expiresAt?: unknown;
+    expiresInSeconds?: unknown;
   };
 
   if (payload.status === "approved" && typeof payload.accessToken === "string") {
@@ -3802,7 +3804,8 @@ async function pollCloudSignInFlow(
       ...(accountLabel ? { accountLabel } : {}),
       ...(typeof payload.refreshToken === "string" ? { refreshToken: payload.refreshToken } : {}),
       ...(typeof payload.refreshExpiresAt === "number" ? { refreshExpiresAt: payload.refreshExpiresAt } : {}),
-      expiresAt: normalizeExpirationMs(payload.expiresAt) ??
+      expiresAt: expirationFromNowMs(payload.expiresInSeconds) ??
+        normalizeExpirationMs(payload.expiresAt) ??
         getJwtExpirationMs(payload.accessToken) ??
         Date.now() + 30 * 24 * 60 * 60 * 1000,
       checkedAt: new Date().toISOString()
@@ -3983,6 +3986,7 @@ async function refreshCloudAuthSession(session: RefreshableCloudAuthSession): Pr
       accessToken?: unknown;
       refreshToken?: unknown;
       expiresAt?: unknown;
+      expiresInSeconds?: unknown;
       refreshExpiresAt?: unknown;
     };
 
@@ -3997,7 +4001,8 @@ async function refreshCloudAuthSession(session: RefreshableCloudAuthSession): Pr
       ...(session.accountLabel ? { accountLabel: session.accountLabel } : {}),
       refreshToken: payload.refreshToken,
       ...(typeof payload.refreshExpiresAt === "number" ? { refreshExpiresAt: payload.refreshExpiresAt } : {}),
-      expiresAt: normalizeExpirationMs(payload.expiresAt) ??
+      expiresAt: expirationFromNowMs(payload.expiresInSeconds) ??
+        normalizeExpirationMs(payload.expiresAt) ??
         getJwtExpirationMs(payload.accessToken) ??
         Date.now() + 45 * 60 * 1000,
       checkedAt: new Date().toISOString()
@@ -4321,6 +4326,16 @@ function getJwtExpirationMs(token: string): number | undefined {
   const payload = readJwtPayload(token);
 
   return typeof payload?.exp === "number" ? payload.exp * 1000 : undefined;
+}
+
+// The computer's clock can be wrong, so a server timestamp may already look expired here.
+// The lifetime the server sends does not depend on either clock.
+function expirationFromNowMs(lifetimeSeconds: unknown): number | undefined {
+  if (typeof lifetimeSeconds !== "number" || !Number.isFinite(lifetimeSeconds)) {
+    return undefined;
+  }
+
+  return Date.now() + lifetimeSeconds * 1000;
 }
 
 function normalizeExpirationMs(value: unknown): number | undefined {
@@ -4687,6 +4702,7 @@ async function resetForTests(options?: { preserveStorage?: boolean }): Promise<v
   activeDraftCache = null;
   activeDraftEventCount = 0;
   pendingRecoveryCheckScheduled = false;
+  pendingCloudAuthFlow = null;
   cloudAuthSessionCache = null;
   invalidateCloudAuthStateCache();
   activeCaptureTarget = "tab";
