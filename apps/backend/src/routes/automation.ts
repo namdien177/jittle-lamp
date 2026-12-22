@@ -41,6 +41,7 @@ import {
 	recordOrganizationActivity,
 } from "../services/organization-activity";
 import { organizationMemberHasPermission } from "../services/organization-permissions";
+import { findRecordingGaps } from "../services/recording-context";
 import {
 	MAX_EVIDENCE_ZIP_UNCOMPRESSED_BYTES,
 	unzipBounded,
@@ -136,6 +137,8 @@ const automationUploadResponseSchema = t.Object({
 	limits: t.Object({
 		maxZipBytes: t.Number(),
 	}),
+	// What the recording leaves out, told to the recorder while it can still record again.
+	gaps: t.Array(t.Object({ code: t.String(), message: t.String() })),
 });
 
 const parseScopes = (value: string): string[] =>
@@ -795,6 +798,7 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 					limits: {
 						maxZipBytes: MAX_AUTOMATION_ZIP_BYTES,
 					},
+					gaps: findRecordingGaps(validated.archive),
 				};
 			},
 		);

@@ -1,10 +1,12 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { commentMoment } from "@jittle-lamp/shared";
+import { asc, desc, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import {
 	aiAccessTokens,
 	desktopRecordingSessions,
-	evidenceArtifacts,
-	evidences,
+	evidenceComments,
+	evidenceTagAssignments,
+	organizationEvidenceTags,
 	organizations,
 } from "../db/schema";
 import {
@@ -13,20 +15,32 @@ import {
 	createDbUnavailableError,
 } from "../http/api-error";
 import type { ClerkAuthPlugin } from "../plugins/clerk-auth";
+import { buildAgentGuide } from "../services/agent-guide";
 import {
 	AI_ACCESS_TOKEN_SCOPE,
 	AI_MCP_TOKEN_SCOPE,
 	createAiAccessToken,
-	recordAiAccessTokenUsage,
 	revokeAiAccessToken,
-	verifyAiAccessToken,
 } from "../services/ai-access-tokens";
+import {
+	classifyArtifactRole,
+	listAiEvidenceArtifacts,
+	openAiEvidence,
+	readSessionArchive,
+} from "../services/ai-evidence";
 import { canSignReadUrls } from "../services/artifact-storage";
-import { createEvidencePolicy } from "../services/evidence-policy";
-import { getRequestIpAddress } from "../services/organization-activity";
+import {
+	listRecordingEvents,
+	outlineRecording,
+	readRecordingEvent,
+} from "../services/recording-context";
+import type { StorageRegistry } from "../services/storage-registry";
+import type { BackendDb } from "../services/user-provisioning";
 
 const DEFAULT_AI_TOKEN_EXPIRES_IN_DAYS = 90;
 const MAX_AI_TOKEN_EXPIRES_IN_DAYS = 365;
+const DEFAULT_EVENT_PAGE_SIZE = 50;
+const MAX_EVENT_PAGE_SIZE = 200;
 
 const createAiTokenBodySchema = t.Object({
 	label: t.Optional(t.String({ minLength: 1, maxLength: 80 })),
@@ -85,12 +99,101 @@ const artifactReadUrlDebugSchema = t.Object({
 	renewAfterMs: t.Number(),
 });
 
+const eventSectionSchema = t.Union([
+	t.Literal("actions"),
+	t.Literal("console"),
+	t.Literal("network"),
+]);
+
+const evidenceEventsQuerySchema = t.Object({
+	orgId: t.Optional(t.String({ minLength: 1 })),
+	section: t.Optional(eventSectionSchema),
+	stepId: t.Optional(t.String({ minLength: 1 })),
+	q: t.Optional(t.String({ maxLength: 500 })),
+	problems: t.Optional(t.Boolean()),
+	fromMs: t.Optional(t.Number()),
+	toMs: t.Optional(t.Number()),
+	offset: t.Optional(t.Integer({ minimum: 0 })),
+	limit: t.Optional(t.Integer({ minimum: 1, maximum: MAX_EVENT_PAGE_SIZE })),
+});
+
+// `time` reads like the viewer's clock; `offsetMs` is the same moment for fromMs and toMs.
+const momentFields = { time: t.String(), offsetMs: t.Number() };
+
+const eventRowFields = {
+	id: t.String(),
+	...momentFields,
+	section: eventSectionSchema,
+	kind: t.String(),
+	label: t.String(),
+	severity: t.String(),
+	stepId: t.Nullable(t.String()),
+	status: t.Nullable(t.Number()),
+	durationMs: t.Nullable(t.Number()),
+};
+
+const evidenceEventsResponseSchema = t.Object({
+	evidenceId: t.String(),
+	total: t.Number(),
+	offset: t.Number(),
+	nextOffset: t.Nullable(t.Number()),
+	events: t.Array(t.Object(eventRowFields)),
+});
+
+const evidenceEventResponseSchema = t.Object({
+	evidenceId: t.String(),
+	event: t.Object({
+		...eventRowFields,
+		at: t.String(),
+		tab: t.Nullable(t.Any()),
+		tags: t.Array(t.String()),
+		payload: t.Any(),
+	}),
+});
+
+const recordingOutlineSchema = t.Object({
+	page: t.Object({ url: t.String(), title: t.String() }),
+	recorder: t.String(),
+	startedAt: t.String(),
+	durationMs: t.Nullable(t.Number()),
+	counts: t.Object({
+		actions: t.Number(),
+		requests: t.Number(),
+		console: t.Number(),
+		problems: t.Number(),
+	}),
+	steps: t.Array(
+		t.Object({
+			stepId: t.String(),
+			ordinal: t.Number(),
+			label: t.String(),
+			checkpoint: t.Nullable(t.String()),
+			status: t.String(),
+			...momentFields,
+			detail: t.Nullable(t.String()),
+		}),
+	),
+	problems: t.Array(
+		t.Object({
+			eventId: t.String(),
+			...momentFields,
+			severity: t.String(),
+			source: t.String(),
+			title: t.String(),
+			cause: t.Nullable(t.String()),
+		}),
+	),
+	notes: t.Array(t.String()),
+	gaps: t.Array(t.Object({ code: t.String(), message: t.String() })),
+});
+
 const aiEvidenceDebugResponseSchema = t.Object({
 	access: t.Object({
 		tokenId: t.String({ minLength: 1 }),
 		tokenLabel: t.String({ minLength: 1 }),
 		userId: t.String({ minLength: 1 }),
 		scopes: t.Array(t.String({ minLength: 1 })),
+		canAnnotate: t.Boolean(),
 	}),
 	organization: t.Object({
 		id: t.String({ minLength: 1 }),
@@ -100,6 +203,7 @@ const aiEvidenceDebugResponseSchema = t.Object({
 		id: t.String({ minLength: 1 }),
 		orgId: t.String({ minLength: 1 }),
 		title: t.String({ minLength: 1 }),
+		url: t.Nullable(t.String({ minLength: 1 })),
 		sourceType: t.String({ minLength: 1 }),
 		sourceUri: t.Union([t.String({ minLength: 1 }), t.Null()]),
 		sourceExternalId: t.Union([t.String({ minLength: 1 }), t.Null()]),
@@ -109,6 +213,23 @@ const aiEvidenceDebugResponseSchema = t.Object({
 		updatedAt: t.Number(),
 		status: t.Union([t.Literal("ready"), t.Literal("pending")]),
 	}),
+	recording: t.Nullable(recordingOutlineSchema),
+	recordingUnavailableReason: t.Nullable(t.String({ minLength: 1 })),
+	comments: t.Array(
+		t.Object({
+			id: t.String({ minLength: 1 }),
+			body: t.String({ minLength: 1 }),
+			offsetMs: t.Nullable(t.Number()),
+			createdBy: t.String({ minLength: 1 }),
+			createdAt: t.Number(),
+		}),
+	),
+	tags: t.Array(
+		t.Object({
+			id: t.String({ minLength: 1 }),
+			name: t.String({ minLength: 1 }),
+		}),
+	),
 	desktopSession: t.Union([
 		t.Object({
 			id: t.String({ minLength: 1 }),
@@ -150,13 +271,6 @@ const aiEvidenceDebugResponseSchema = t.Object({
 	}),
 });
 
-const readBearerToken = (request: Request): string | null => {
-	const authHeader = request.headers.get("authorization");
-	return authHeader?.startsWith("Bearer ")
-		? authHeader.slice("Bearer ".length).trim()
-		: null;
-};
-
 const parseScopes = (value: string): string[] =>
 	value
 		.split(" ")
@@ -174,73 +288,63 @@ const deriveEvidenceStatus = (
 		? "ready"
 		: "pending";
 
-const classifyArtifactRole = (artifact: {
-	kind: string;
-	mimeType: string;
-	s3Key: string;
-}): "recording" | "session_archive" | "other" => {
-	if (artifact.kind === "recording") {
-		return "recording";
-	}
-	if (
-		artifact.s3Key.includes("/archive-") ||
-		(artifact.kind === "network-log" &&
-			artifact.mimeType === "application/json")
-	) {
-		return "session_archive";
-	}
-	return "other";
-};
-
 const resolveExternalOrigin = (request: Request, apiOrigin?: string) => {
 	if (apiOrigin) return apiOrigin;
 	const url = new URL(request.url);
 	return `${url.protocol}//${url.host}`;
 };
 
-const resolveRequestPath = (request: Request): string => {
-	const url = new URL(request.url);
-	return `${url.pathname}${url.search}`;
+const listComments = (db: BackendDb, evidenceId: string) =>
+	db.query.evidenceComments.findMany({
+		where: eq(evidenceComments.evidenceId, evidenceId),
+		columns: { id: true, body: true, createdBy: true, createdAt: true },
+		orderBy: asc(evidenceComments.createdAt),
+	});
+
+const listAssignedTags = (db: BackendDb, evidenceId: string) =>
+	db
+		.select({
+			id: organizationEvidenceTags.id,
+			name: organizationEvidenceTags.name,
+		})
+		.from(evidenceTagAssignments)
+		.innerJoin(
+			organizationEvidenceTags,
+			eq(organizationEvidenceTags.id, evidenceTagAssignments.tagId),
+		)
+		.where(eq(evidenceTagAssignments.evidenceId, evidenceId))
+		.orderBy(asc(organizationEvidenceTags.name));
+
+const markerOffsetMs = (
+	body: string,
+	durationMs: number | null,
+): number | null => {
+	const seconds = commentMoment(
+		body,
+		durationMs === null ? Number.POSITIVE_INFINITY : durationMs / 1000,
+	);
+	return seconds === null ? null : seconds * 1000;
 };
 
-const buildLlmsTxt = (
-	baseOrigin: string,
-) => `# Jittle Lamp AI Evidence Debugging
-
-Use this document when a user asks you to inspect, debug, or explain a Jittle Lamp evidence recording.
-
-## Authentication
-
-Ask the user for a Jittle Lamp AI access token. It starts with "jl_ai_". Send it as:
-
-Authorization: Bearer <token>
-
-The token is account-scoped. Evidence debug tokens are read-only and can only access evidence the issuing account can view and download. MCP tokens also support evidence actions using the issuing account's current permissions.
-
-## MCP
-
-Run the local Jittle Lamp MCP command with Bun: bun run /absolute/path/jittle-lamp/apps/mcp/src/index.ts. Create an AI token with MCP access in Settings > AI tokens, set JL_AI_TOKEN to the token, and set JITTLE_LAMP_API_ORIGIN to ${baseOrigin} in the command's environment. Settings > AI tokens includes Codex and Claude Code configurations.
-
-MCP can act on evidence using your current organization permissions. It cannot access organization settings, manage members or roles, or issue tokens. Existing evidence debug tokens do not grant MCP access.
-
-## Primary Endpoint
-
-GET ${baseOrigin}/ai/evidences/{evidenceId}/debug
-
-Optional query parameters:
-- orgId: require the evidence to belong to this organization.
-- includeReadUrls: set to false when you only need metadata.
-
-The response includes evidence metadata, organization metadata, desktop session metadata, artifact metadata, and short-lived read URLs for uploaded artifacts when object storage is configured.
-
-## Debugging Workflow
-
-1. Call the debug endpoint with the evidence id.
-2. Prefer the artifact whose role is "session_archive"; it is the JSON session archive.
-3. Fetch the session archive readUrl, parse the JSON, and inspect actions, console entries, network entries, errors, and lifecycle events.
-4. Use the recording artifact only when visual playback is needed.
-5. Keep conclusions tied to the returned evidence, session, artifact checksums, timestamps, request/response data, console entries, and errors. Say when a cause is not proven.
-`;
+const openRecording = async (
+	db: BackendDb,
+	storageRegistry: StorageRegistry,
+	input: Parameters<typeof openAiEvidence>[1],
+) => {
+	const access = await openAiEvidence(db, input);
+	if (!access.ok) return access;
+	const read = await readSessionArchive(
+		storageRegistry,
+		await listAiEvidenceArtifacts(db, access.evidence.id),
+	);
+	if (read.ok) return read;
+	return {
+		ok: false,
+		status: 409,
+		code: "SESSION_ARCHIVE_UNAVAILABLE",
+		message: `The recorded events cannot be read: ${read.reason}`,
+	} as const;
+};
 
 const mapTokenSummary = (token: {
 	id: string;
@@ -274,12 +378,15 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 			{
 				detail: {
 					tags: ["ai"],
-					summary: "Returns instructions for AI agents debugging evidence",
+					summary:
+						"Returns the guide for agents that read, mark or record evidence",
 				},
 			},
 			({ request, runtime, set }) => {
 				set.headers["content-type"] = "text/plain; charset=utf-8";
-				return buildLlmsTxt(resolveExternalOrigin(request, runtime.apiOrigin));
+				return buildAgentGuide(
+					resolveExternalOrigin(request, runtime.apiOrigin),
+				);
 			},
 		)
 		.guard({ auth: true }, (app) =>
@@ -481,130 +588,42 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 					return createDbUnavailableError(requestId);
 				}
 
-				const token = readBearerToken(request);
-				if (!token) {
-					set.status = 401;
-					return createApiError(
-						requestId,
-						"AI_AUTH_UNAUTHENTICATED",
-						"AI access token required",
-						401,
-					);
-				}
-
-				const aiToken = await verifyAiAccessToken(db, token);
-				if (!aiToken?.scopes.includes(AI_ACCESS_TOKEN_SCOPE)) {
-					set.status = 401;
-					return createApiError(
-						requestId,
-						"AI_AUTH_INVALID_TOKEN",
-						"Invalid or expired AI access token",
-						401,
-					);
-				}
-				const evidence = await db.query.evidences.findFirst({
-					where: and(
-						eq(evidences.id, params.id),
-						query.orgId ? eq(evidences.orgId, query.orgId) : undefined,
-						isNull(evidences.deletedAt),
-					),
-					columns: {
-						id: true,
-						orgId: true,
-						teamId: true,
-						title: true,
-						sourceType: true,
-						sourceUri: true,
-						sourceExternalId: true,
-						sourceMetadata: true,
-						createdBy: true,
-						createdAt: true,
-						updatedAt: true,
-					},
+				const access = await openAiEvidence(db, {
+					request,
+					evidenceId: params.id,
+					orgId: query.orgId,
 				});
-				if (!evidence) {
-					set.status = 404;
+				if (!access.ok) {
+					set.status = access.status;
 					return createApiError(
 						requestId,
-						"EVIDENCE_NOT_FOUND",
-						"Evidence not found",
-						404,
+						access.code,
+						access.message,
+						access.status,
 					);
 				}
-				await recordAiAccessTokenUsage(db, {
-					tokenId: aiToken.id,
-					userId: aiToken.userId,
-					evidenceId: evidence.id,
-					method: request.method,
-					path: resolveRequestPath(request),
-					ipAddress: getRequestIpAddress(request),
-					userAgent: request.headers.get("user-agent"),
-				});
+				const { evidence, token: aiToken } = access;
 
-				const evidencePolicy = createEvidencePolicy();
-				const [canView, canDownload] = await Promise.all([
-					evidencePolicy.canViewEvidence(db, {
-						organizationId: evidence.orgId,
-						teamId: evidence.teamId,
-						userId: aiToken.userId,
-					}),
-					evidencePolicy.canShareEvidence(db, {
-						organizationId: evidence.orgId,
-						teamId: evidence.teamId,
-						userId: aiToken.userId,
-					}),
-				]);
-				if (!canView) {
-					set.status = 404;
-					return createApiError(
-						requestId,
-						"EVIDENCE_NOT_FOUND",
-						"Evidence not found",
-						404,
-					);
-				}
-				if (!canDownload) {
-					set.status = 403;
-					return createApiError(
-						requestId,
-						"EVIDENCE_DOWNLOAD_FORBIDDEN",
-						"AI access requires evidence download permission for this organization",
-						403,
-					);
-				}
-
-				const [organization, desktopSession, artifacts] = await Promise.all([
-					db.query.organizations.findFirst({
-						where: eq(organizations.id, evidence.orgId),
-						columns: { id: true, name: true },
-					}),
-					db.query.desktopRecordingSessions.findFirst({
-						where: eq(desktopRecordingSessions.evidenceId, evidence.id),
-						columns: {
-							id: true,
-							sessionId: true,
-							sourceMetadata: true,
-							createdAt: true,
-							updatedAt: true,
-						},
-					}),
-					db.query.evidenceArtifacts.findMany({
-						where: eq(evidenceArtifacts.evidenceId, evidence.id),
-						columns: {
-							id: true,
-							kind: true,
-							s3Key: true,
-							storageId: true,
-							mimeType: true,
-							bytes: true,
-							checksum: true,
-							uploadStatus: true,
-							createdAt: true,
-							updatedAt: true,
-						},
-						orderBy: desc(evidenceArtifacts.createdAt),
-					}),
-				]);
+				const [organization, desktopSession, artifacts, comments, tags] =
+					await Promise.all([
+						db.query.organizations.findFirst({
+							where: eq(organizations.id, evidence.orgId),
+							columns: { id: true, name: true },
+						}),
+						db.query.desktopRecordingSessions.findFirst({
+							where: eq(desktopRecordingSessions.evidenceId, evidence.id),
+							columns: {
+								id: true,
+								sessionId: true,
+								sourceMetadata: true,
+								createdAt: true,
+								updatedAt: true,
+							},
+						}),
+						listAiEvidenceArtifacts(db, evidence.id),
+						listComments(db, evidence.id),
+						listAssignedTags(db, evidence.id),
+					]);
 
 				if (!organization) {
 					set.status = 404;
@@ -678,6 +697,14 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 					}),
 				);
 
+				const archiveRead = await readSessionArchive(
+					storageRegistry,
+					artifacts,
+				);
+				const recording = archiveRead.ok
+					? outlineRecording(archiveRead.archive)
+					: null;
+
 				const recommended =
 					debugArtifacts.find(
 						(artifact) => artifact.role === "session_archive",
@@ -685,8 +712,8 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 					debugArtifacts.find((artifact) => artifact.role === "recording") ??
 					null;
 				const notes = [
-					"Use the session_archive artifact first; it contains the structured session timeline.",
-					"Use recording only when visual playback is needed to confirm behavior.",
+					"Start from recording.problems and recording.steps, then read single events from /ai/evidences/{id}/events.",
+					"Use the recording artifact only when visual playback is needed to confirm behavior.",
 				];
 				if (!desktopSession) {
 					notes.push(
@@ -705,13 +732,29 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 						tokenLabel: aiToken.label,
 						userId: aiToken.userId,
 						scopes: aiToken.scopes,
+						canAnnotate: aiToken.scopes.includes(AI_MCP_TOKEN_SCOPE),
 					},
 					organization,
 					evidence: {
 						...evidence,
 						teamId: undefined,
+						url: runtime.webAppOrigin
+							? `${runtime.webAppOrigin}/evidence/${evidence.id}`
+							: null,
 						status: deriveEvidenceStatus(artifacts),
 					},
+					recording,
+					recordingUnavailableReason: archiveRead.ok
+						? null
+						: archiveRead.reason,
+					comments: comments.map((comment) => ({
+						...comment,
+						offsetMs: markerOffsetMs(
+							comment.body,
+							recording?.durationMs ?? null,
+						),
+					})),
+					tags,
 					desktopSession: desktopSession ?? null,
 					artifacts: debugArtifacts,
 					debug: {
@@ -725,5 +768,134 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 						notes,
 					},
 				};
+			},
+		)
+		.get(
+			"/ai/evidences/:id/events",
+			{
+				params: evidenceDebugParamsSchema,
+				query: evidenceEventsQuerySchema,
+				detail: {
+					tags: ["ai"],
+					summary: "Lists recorded actions, requests and console output",
+				},
+				response: {
+					200: evidenceEventsResponseSchema,
+					401: apiErrorSchema,
+					403: apiErrorSchema,
+					404: apiErrorSchema,
+					409: apiErrorSchema,
+					500: apiErrorSchema,
+					503: apiErrorSchema,
+				},
+			},
+			async ({
+				storageRegistry,
+				db,
+				params,
+				query,
+				request,
+				requestId,
+				set,
+			}) => {
+				if (!db) {
+					set.status = 503;
+					return createDbUnavailableError(requestId);
+				}
+				const opened = await openRecording(db, storageRegistry, {
+					request,
+					evidenceId: params.id,
+					orgId: query.orgId,
+				});
+				if (!opened.ok) {
+					set.status = opened.status;
+					return createApiError(
+						requestId,
+						opened.code,
+						opened.message,
+						opened.status,
+					);
+				}
+
+				const events = listRecordingEvents(opened.archive, {
+					section: query.section ?? null,
+					stepId: query.stepId ?? null,
+					query: query.q ?? "",
+					problemsOnly: query.problems ?? false,
+					fromMs: query.fromMs ?? null,
+					toMs: query.toMs ?? null,
+				});
+				const offset = query.offset ?? 0;
+				const end = offset + (query.limit ?? DEFAULT_EVENT_PAGE_SIZE);
+				return {
+					evidenceId: params.id,
+					total: events.length,
+					offset,
+					nextOffset: end < events.length ? end : null,
+					events: events.slice(offset, end),
+				};
+			},
+		)
+		.get(
+			"/ai/evidences/:id/events/:eventId",
+			{
+				params: t.Object({
+					id: t.String({ minLength: 1 }),
+					eventId: t.String({ minLength: 1 }),
+				}),
+				query: t.Object({ orgId: t.Optional(t.String({ minLength: 1 })) }),
+				detail: {
+					tags: ["ai"],
+					summary: "Returns one recorded event with headers and bodies",
+				},
+				response: {
+					200: evidenceEventResponseSchema,
+					401: apiErrorSchema,
+					403: apiErrorSchema,
+					404: apiErrorSchema,
+					409: apiErrorSchema,
+					500: apiErrorSchema,
+					503: apiErrorSchema,
+				},
+			},
+			async ({
+				storageRegistry,
+				db,
+				params,
+				query,
+				request,
+				requestId,
+				set,
+			}) => {
+				if (!db) {
+					set.status = 503;
+					return createDbUnavailableError(requestId);
+				}
+				const opened = await openRecording(db, storageRegistry, {
+					request,
+					evidenceId: params.id,
+					orgId: query.orgId,
+				});
+				if (!opened.ok) {
+					set.status = opened.status;
+					return createApiError(
+						requestId,
+						opened.code,
+						opened.message,
+						opened.status,
+					);
+				}
+
+				const event = readRecordingEvent(opened.archive, params.eventId);
+				if (!event) {
+					set.status = 404;
+					return createApiError(
+						requestId,
+						"EVIDENCE_EVENT_NOT_FOUND",
+						"This recording has no event with that id",
+						404,
+					);
+				}
+				return { evidenceId: params.id, event };
 			},
 		);

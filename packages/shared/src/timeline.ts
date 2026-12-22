@@ -1,4 +1,4 @@
-import type { ActionMergeGroup, IntegrationEvent, NetworkSubtype, SessionArchive, TabContext } from "./session";
+import { stepTag, type ActionMergeGroup, type IntegrationEvent, type NetworkSubtype, type SessionArchive, type StepAnnotation, type TabContext } from "./session";
 
 export type TimelineKind = "lifecycle" | "interaction" | "network" | "console" | "error" | "integration";
 export type TimelineSection = "actions" | "console" | "network";
@@ -195,6 +195,39 @@ export function filterSectionTimeline(
     items.push(item);
   }
   return items;
+}
+
+const hasStepTag = (item: TimelineItem): boolean => (item.tags ?? []).some((tag) => tag.startsWith("step:"));
+
+// Entries tagged `step:<id>` belong to the step. Entries that carry no step tag at all (for example
+// network traffic captured without a step scope) belong to it when they fall inside its time window.
+export function filterTimelineByStep(
+  items: ReadonlyArray<TimelineItem>,
+  steps: ReadonlyArray<StepAnnotation>,
+  stepId: string
+): TimelineItem[] {
+  // A macro step owns the entries of the steps it expanded into.
+  const owned = new Set([stepId]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const candidate of steps) {
+      if (candidate.parentStepId !== null && owned.has(candidate.parentStepId) && !owned.has(candidate.stepId)) {
+        owned.add(candidate.stepId);
+        grew = true;
+      }
+    }
+  }
+  const tags = new Set([...owned].map(stepTag));
+  const step = steps.find((candidate) => candidate.stepId === stepId);
+  const startMs = step ? Date.parse(step.startedAt) : Number.NaN;
+  const endMs = step?.endedAt ? Date.parse(step.endedAt) : Number.POSITIVE_INFINITY;
+
+  return items.filter((item) => {
+    if (item.tags?.some((itemTag) => tags.has(itemTag))) return true;
+    if (hasStepTag(item) || Number.isNaN(startMs)) return false;
+    const at = Date.parse(item.at);
+    return at >= startMs && at <= endMs;
+  });
 }
 
 export function findActiveIndex(items: ReadonlyArray<Pick<TimelineItem, "offsetMs">>, currentTimeMs: number): number {
@@ -440,21 +473,26 @@ function searchableBodyText(body: { encoding?: "utf8" | "base64" | undefined; va
   return body?.encoding === "base64" ? "" : (body?.value ?? "");
 }
 
+/** Everything searchable about a request: its line, headers and text bodies. */
+export function requestSearchText(payload: Extract<TimelineItem["payload"], { kind: "network" }>): string {
+  return [
+    payload.method,
+    payload.url,
+    payload.statusText ?? "",
+    payload.failureText ?? "",
+    ...payload.request.headers.flatMap((header) => [header.name, header.value]),
+    ...(payload.response?.headers ?? []).flatMap((header) => [header.name, header.value]),
+    searchableBodyText(payload.request.body),
+    searchableBodyText(payload.response?.body)
+  ].join("\n");
+}
+
 function matchesNetworkSearch(item: TimelineItem, query: string): boolean {
   if (item.payload.kind !== "network") {
     return false;
   }
 
-  const haystack = [
-    item.payload.method,
-    item.payload.url,
-    item.payload.statusText ?? "",
-    item.payload.failureText ?? "",
-    ...item.payload.request.headers.flatMap((header) => [header.name, header.value]),
-    ...(item.payload.response?.headers ?? []).flatMap((header) => [header.name, header.value]),
-    searchableBodyText(item.payload.request.body),
-    searchableBodyText(item.payload.response?.body)
-  ].join("\n");
+  const haystack = requestSearchText(item.payload);
 
   const regexMatch = query.trim().match(/^\/(.*)\/([dgimsuvy]*)$/);
   if (regexMatch) {

@@ -2,6 +2,8 @@ export * from "./session";
 export * from "./archive-compaction";
 export * from "./extension";
 export * from "./timeline";
+export * from "./problems";
+export * from "./comment-time";
 export * from "./migration";
 
 export * from "./session-io";
