@@ -157,8 +157,10 @@ export function TestCaseReviewQueuePage(): React.JSX.Element {
             </Link>
             {canApprove ? (
               <Button variant="outline" size="sm" className={pressable} disabled={clean.length === 0 || bulk.isPending} onClick={() => execute("approve-clean")}>
-                Approve all without warnings ({clean.length})
-                <Kbd>⇧A</Kbd>
+                <span>
+                  Approve all <span className="max-sm:sr-only">without warnings</span> ({clean.length})
+                </span>
+                <Kbd className="max-sm:hidden">⇧A</Kbd>
               </Button>
             ) : null}
           </>
