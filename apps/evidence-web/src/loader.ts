@@ -16,10 +16,13 @@ import { deriveTimeline, getArchiveMergeGroups } from "@jittle-lamp/viewer-core"
 export type LoadedSession = {
   archive: SessionArchive;
   videoUrl: string;
-  recordingBytes: Uint8Array;
+  /** Null while the video streams from its link instead. */
+  recordingBytes: Uint8Array | null;
   timeline: TimelineItem[];
   mergeGroups: ActionMergeGroup[];
 };
+
+export type ZipSession = LoadedSession & { recordingBytes: Uint8Array };
 
 function createVideoBlob(bytes: Uint8Array, mimeType: string): Blob {
   // File reads, fetch and fflate all return ordinary ArrayBuffer-backed views.
@@ -51,8 +54,8 @@ export function alignRecordingArtifact(archive: Pick<SessionArchive, "sessionId"
   Object.assign(recording, artifact);
 }
 
-export class WebSessionZipLoader implements SessionLoader<File, LoadedSession> {
-  async load(file: File): Promise<LoadedSession> {
+export class WebSessionZipLoader implements SessionLoader<File, ZipSession> {
+  async load(file: File): Promise<ZipSession> {
     const { archiveJson, recording, recordingFileName, recordingMimeType } = await readSessionBundle(file);
 
     const archive = parseSessionArchiveJson(archiveJson);
@@ -73,7 +76,7 @@ export class WebSessionZipLoader implements SessionLoader<File, LoadedSession> {
   }
 }
 
-export async function loadSessionZip(file: File): Promise<LoadedSession> {
+export async function loadSessionZip(file: File): Promise<ZipSession> {
   return new WebSessionZipLoader().load(file);
 }
 
@@ -99,7 +102,7 @@ export async function loadRemoteSessionArtifacts(input: {
   const archive = parseSessionArchiveJson(await response.text());
   const recordingArtifact = findRecordingArtifact(archive);
   let videoUrl = input.videoUrl;
-  let recordingBytes: Uint8Array = new Uint8Array();
+  let recordingBytes: Uint8Array | null = null;
 
   if (recordingBytesPromise) {
     recordingBytes = await recordingBytesPromise;

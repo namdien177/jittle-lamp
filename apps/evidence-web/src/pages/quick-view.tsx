@@ -71,18 +71,6 @@ export function QuickViewPage(): React.JSX.Element {
   };
 
   if (phase.kind === "viewing") {
-    const fetchVideoBytes = async (): Promise<Uint8Array | null> => {
-      if (phase.loaded.recordingBytes.length > 0)
-        return phase.loaded.recordingBytes;
-      try {
-        const response = await fetch(phase.loaded.videoUrl);
-        if (!response.ok)
-          throw new Error(`Failed to fetch recording (${response.status}).`);
-        return new Uint8Array(await response.arrayBuffer());
-      } catch {
-        return null;
-      }
-    };
     return (
       <EvidenceViewerContent
         key={phase.loaded.archive.sessionId}
@@ -93,7 +81,7 @@ export function QuickViewPage(): React.JSX.Element {
         recordingBytesInitial={phase.loaded.recordingBytes}
         viewerMode="page"
         closeLabel="Close this recording"
-        fetchVideoBytes={fetchVideoBytes}
+        fetchVideoBytes={async () => phase.loaded.recordingBytes}
         onVideoError={() => undefined}
         onClose={closeViewer}
       />

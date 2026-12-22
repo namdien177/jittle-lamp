@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type * as React from "react";
+import { flushSync } from "react-dom";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
 import type { NetworkSubtype } from "@jittle-lamp/shared";
 
@@ -200,12 +201,11 @@ export function ViewerPanel(props: ViewerModalProps & { shortcutsEnabled: boolea
     setFocusRequest((count) => count + 1);
   };
   const focusSearch = (): void => {
-    if (!isStream) onTabChange("activity");
-    // The field may only exist once the tab has changed.
-    requestAnimationFrame(() => {
-      searchRef.current?.focus();
-      searchRef.current?.select();
-    });
+    // The field only exists on the event tabs, and it needs the focus before the next key arrives:
+    // letters typed right after "/" would run shortcuts instead.
+    if (!isStream) flushSync(() => onTabChange("activity"));
+    searchRef.current?.focus();
+    searchRef.current?.select();
   };
   const digits = Object.fromEntries(tabs.map((tab, index) => [String(index + 1), () => onTabChange(tab.id)]));
   useShortcuts(
