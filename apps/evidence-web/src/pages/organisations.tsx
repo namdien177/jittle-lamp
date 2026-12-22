@@ -1537,7 +1537,7 @@ function ActivityRow({ log, actor }: { log: ApiActivityLog; actor: string }): Re
           {log.ipAddress ? <span> from {log.ipAddress}</span> : null}
         </p>
       </div>
-      <span className="hidden w-48 shrink-0 truncate text-muted-foreground md:block">{activityActionLabel(log.action)}</span>
+      <span className="hidden w-48 shrink-0 truncate text-muted-foreground lg:block">{activityActionLabel(log.action)}</span>
       <time className="w-20 shrink-0 text-right text-muted-foreground" dateTime={new Date(log.createdAt).toISOString()} title={new Date(log.createdAt).toLocaleString()}>
         {relTime(log.createdAt)}
       </time>
@@ -1790,7 +1790,7 @@ function EvidenceTagDialog(props: {
         <Field label="Name" error={form.formState.errors.name?.message}>
           <Input autoFocus {...form.register("name")} />
         </Field>
-        <Field label="Color" error={form.formState.errors.color?.message}>
+        <Field label="Colour" error={form.formState.errors.color?.message}>
           <div className="flex items-center gap-2">
             <input
               type="color"

@@ -120,7 +120,7 @@ export function UserButton(): React.JSX.Element {
     .toUpperCase();
 
   return (
-    <Hint label={`${devAuth.name} · ${devAuth.email}`}>
+    <Hint label={`${devAuth.name}, ${devAuth.email}`}>
       <Button
         aria-label={`Dev account: ${devAuth.email}`}
         variant="outline"

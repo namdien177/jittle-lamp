@@ -68,8 +68,10 @@ function ParentCrumb({ parent }: { parent: Crumb }): React.JSX.Element {
   );
 }
 
-function InsetHeader(props: { name: PageName; titleRef: (node: HTMLSpanElement | null) => void; actionsRef: (node: HTMLDivElement | null) => void }): React.JSX.Element {
+function InsetHeader(props: { name: PageName; isHeading: boolean; titleRef: (node: HTMLSpanElement | null) => void; actionsRef: (node: HTMLDivElement | null) => void }): React.JSX.Element {
   const { parent, title } = props.name;
+  // Settings pages have no title of their own: this one is their heading.
+  const Title = props.isHeading ? "h1" : "span";
   return (
     <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2 md:px-3">
       <SidebarTrigger className="-ml-0.5" />
@@ -78,7 +80,7 @@ function InsetHeader(props: { name: PageName; titleRef: (node: HTMLSpanElement |
         {parent ? <ParentCrumb parent={parent} /> : null}
         {/* <PageHeader> puts its title here; the name of the page shows until it does. */}
         <span ref={props.titleRef} aria-current="page" className="peer/title flex min-w-0 items-center empty:hidden" />
-        <span className="truncate font-medium text-foreground peer-[:not(:empty)]/title:hidden">{title}</span>
+        <Title className="truncate text-sm font-medium leading-normal tracking-normal text-foreground peer-[:not(:empty)]/title:hidden">{title}</Title>
       </nav>
       <div ref={props.actionsRef} className="flex shrink-0 items-center gap-1.5" />
     </header>
@@ -144,7 +146,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }): Rea
           <AppSidebar pathname={location.pathname} settingsBackTo={settingsBackTo} isDark={isDark} onToggleTheme={toggleTheme} onSearch={() => setSearchOpen(true)} />
         )}
         <SidebarInset className={cn(isRecording && "md:m-0 md:rounded-none md:border-0 md:shadow-none")}>
-          {isRecording ? null : <InsetHeader name={name} titleRef={setTitleSlot} actionsRef={setActionsSlot} />}
+          {isRecording ? null : <InsetHeader name={name} isHeading={isSettingsPath(location.pathname)} titleRef={setTitleSlot} actionsRef={setActionsSlot} />}
           {isReadOnly && organisation ? <ReadOnlyNotice organisation={organisation} /> : null}
           <PageHeaderSlotProvider slots={slots}>
             {isRecording ? <div className="min-h-0 flex-1 overflow-hidden">{children}</div> : <PageArea pathname={location.pathname}>{children}</PageArea>}

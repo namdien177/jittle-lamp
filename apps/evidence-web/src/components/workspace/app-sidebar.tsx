@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { ArrowLeft, Inbox, Moon, Puzzle, Search, Settings, Sun } from "lucide-react";
 import { Link } from "react-router";
 
@@ -120,12 +120,17 @@ function SettingsNavigation(props: { pathname: string; backTo: string }): React.
   const organisation = organizations.find((candidate) => candidate.id === namedId) ?? organizations.find((candidate) => candidate.isActive) ?? null;
   const groups = settingsGroups(organisation);
   const current = currentDestination(groups.flatMap((group) => group.items), props.pathname);
+  const listRef = useRef<HTMLElement | null>(null);
+  // The list is longer than a small window: keep the open page in sight, also once the organisation's group arrives.
+  useEffect(() => {
+    listRef.current?.querySelector("[aria-current=page]")?.scrollIntoView({ block: "nearest" });
+  }, [current?.to, organisation?.id]);
   return (
     <>
       <SidebarHeader className="pb-1 pt-2.5">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton render={<Link to={props.backTo} />} tooltip="Back" className="h-8 text-foreground">
+            <SidebarMenuButton render={<Link to={props.backTo} aria-label="Back from settings" />} tooltip="Back" className="h-8 text-foreground">
               <ArrowLeft aria-hidden />
               <span className="font-semibold">Settings</span>
             </SidebarMenuButton>
@@ -133,7 +138,7 @@ function SettingsNavigation(props: { pathname: string; backTo: string }): React.
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent className="pt-1">
-        <nav aria-label="Settings">
+        <nav ref={listRef} aria-label="Settings">
           {groups.map((group) => (
             <SidebarGroup key={group.label}>
               <SidebarGroupLabel className="truncate">{group.label}</SidebarGroupLabel>

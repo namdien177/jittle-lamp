@@ -371,31 +371,6 @@
 }
 
 @layer components {
-  .jl-proto-card {
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow-soft);
-  }
-
-  .jl-proto-card:hover {
-    border-color: var(--border-strong);
-    box-shadow: var(--shadow-pop);
-  }
-
-  .jl-lead {
-    color: var(--muted-text);
-    font-family: var(--font-body);
-    font-size: var(--text-lg);
-    line-height: 1.35;
-  }
-
-  .jl-page-band {
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--card) 55%, var(--background));
-  }
-
   .jl-stat-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
@@ -862,6 +837,9 @@
 .jl-live-frame { transition: opacity 150ms var(--ease-out), filter 150ms var(--ease-out); will-change: opacity; }
 .jl-live-frame[data-out="true"] { opacity: 0; filter: blur(2px); }
 @starting-style { .jl-live-frame[data-in="true"] { opacity: 0; } }
+/* The strip above the media names the step already; the player names it only when it fills the screen. */
+.jl-run-view .jl-vm-bar .jl-vm-step-caption { display: none; }
+.jl-run-view :fullscreen .jl-vm-bar .jl-vm-step-caption { display: inline-flex; }
 /* Step column under the media: the open row is tinted by its outcome, the dot carries the status. */
 .jl-run-step-row { border-left: 2px solid transparent; }
 @media (hover: hover) and (pointer: fine) { .jl-run-step-row:hover { background: color-mix(in oklab, var(--foreground) 4%, transparent); } }
