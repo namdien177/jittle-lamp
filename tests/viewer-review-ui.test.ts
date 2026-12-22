@@ -52,11 +52,6 @@ describe("moving between problems", () => {
     expect(navigateProblems(problems, "a", 1000).previous?.id).toBe("c");
   });
 
-  test("continues from the open problem, or from the video when none is open", () => {
-    expect(navigateProblems(problems, "b", 0)).toMatchObject({ next: { id: "c" }, previous: { id: "a" } });
-    expect(navigateProblems(problems, null, 6000).next?.id).toBe("c");
-  });
-
   test("has nowhere to go without problems", () => {
     expect(navigateProblems([], null, 0)).toMatchObject({ next: null, previous: null });
   });

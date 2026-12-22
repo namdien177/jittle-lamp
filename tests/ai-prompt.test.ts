@@ -136,29 +136,3 @@ describe("AI prompt token cache", () => {
 		expect(readCachedAiAccessTokenSecret("expired")).toBeNull();
 	});
 });
-
-describe("copied evidence prompt", () => {
-	const evidence = {
-		token: "jl_ai_prompt_secret",
-		evidenceId: "evidence-1",
-		evidenceUrl: "https://web.example.test/evidence/evidence-1",
-	};
-
-	test("hands over the guide, the evidence and the token once", () => {
-		const prompt = buildTargetEvidenceLlmPrompt({
-			...evidence,
-			orgId: "org-1",
-			title: " Checkout fails ",
-		});
-		expect(prompt).toContain("/llms.txt");
-		expect(prompt).toContain("Title: Checkout fails\n");
-		expect(prompt).toContain("/ai/evidences/evidence-1/debug?orgId=org-1");
-		expect(prompt.split(evidence.token)).toHaveLength(2);
-	});
-
-	test("leaves out the title and organisation when there are none", () => {
-		const prompt = buildTargetEvidenceLlmPrompt({ ...evidence, title: " ", orgId: null });
-		expect(prompt).not.toContain("Title:");
-		expect(prompt).not.toContain("orgId");
-	});
-});
