@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 
 type ShortcutGroup = { title: string; rows: ReadonlyArray<{ keys: readonly string[]; label: string }> };
 
-function shortcutGroups(options: { comments: boolean; tabCount: number; skipGaps: boolean }): ShortcutGroup[] {
+function shortcutGroups(options: { comments: boolean; neighbours: boolean; tabCount: number; skipGaps: boolean }): ShortcutGroup[] {
   return [
     {
       title: "Find the problem",
@@ -14,7 +14,8 @@ function shortcutGroups(options: { comments: boolean; tabCount: number; skipGaps
         { keys: ["↑", "↓"], label: "Previous or next event" },
         { keys: ["/"], label: "Search" },
         { keys: Array.from({ length: options.tabCount }, (_, index) => String(index + 1)), label: "Switch tab" },
-        ...(options.comments ? [{ keys: ["C"], label: "Comment on this moment" }] : [])
+        ...(options.comments ? [{ keys: ["C"], label: "Comment on this moment" }] : []),
+        ...(options.neighbours ? [{ keys: ["[", "]"], label: "Previous or next recording" }] : [])
       ]
     },
     {
@@ -34,6 +35,7 @@ function shortcutGroups(options: { comments: boolean; tabCount: number; skipGaps
 export function ShortcutSheet(props: {
   enabled: boolean;
   comments: boolean;
+  neighbours: boolean;
   skipGaps: boolean;
   onEnabledChange: (enabled: boolean) => void;
   onClose: () => void;
@@ -68,7 +70,7 @@ export function ShortcutSheet(props: {
           <button ref={closeRef} type="button" className="jl-vm-icon" aria-label="Close" onClick={props.onClose}><X aria-hidden size={16} /></button>
         </header>
         <div className="jl-vm-sheet-groups">
-          {shortcutGroups({ comments: props.comments, skipGaps: props.skipGaps, tabCount: props.comments ? 5 : 4 }).map((group) => (
+          {shortcutGroups({ comments: props.comments, neighbours: props.neighbours, skipGaps: props.skipGaps, tabCount: props.comments ? 5 : 4 }).map((group) => (
             <section key={group.title}>
               <h3>{group.title}</h3>
               <dl>

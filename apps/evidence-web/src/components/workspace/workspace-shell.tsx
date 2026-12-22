@@ -307,7 +307,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }): Rea
   if (isInviteRequiredError(accountProfile.error)) {
     return <InviteRequiredScreen />;
   }
-  const isFillPage = /^\/(test-cases|test-runs)(\/|$)/.test(location.pathname) && !/^\/test-cases\/(settings|import|review)(\/|$)/.test(location.pathname);
+  const isFillPage = location.pathname === "/evidence" || /^\/(test-cases|test-runs)(\/|$)/.test(location.pathname) && !/^\/test-cases\/(settings|import|review)(\/|$)/.test(location.pathname);
 
   return (
     <TooltipProvider>

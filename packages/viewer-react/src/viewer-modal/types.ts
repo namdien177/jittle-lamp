@@ -85,6 +85,8 @@ export type ViewerModalProps = {
   closeLabel?: string;
   /** Shown in place of the back button, for viewers who did not come from a list. */
   headerLeading?: React.ReactNode;
+  /** The recordings either side in the list this one was opened from; null at an end of the list. */
+  neighbours?: { onPrevious: (() => void) | null; onNext: (() => void) | null };
 
   title: string;
   titleMeta?: string | null;

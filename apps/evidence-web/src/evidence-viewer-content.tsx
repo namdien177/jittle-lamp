@@ -66,7 +66,7 @@ export type EvidenceDiscussion = Partial<
 
 /** What this person may do with the recording; an action left out is not offered. */
 export type EvidenceActions = Partial<
-  Pick<ViewerModalProps, "onShare" | "onRename" | "renaming" | "onCopyEvidence" | "onCopyLlmPrompt" | "copyingLlmPrompt" | "onTransferEvidence">
+  Pick<ViewerModalProps, "onShare" | "onRename" | "renaming" | "onCopyEvidence" | "onCopyLlmPrompt" | "copyingLlmPrompt" | "onTransferEvidence" | "neighbours">
 >;
 
 export type EvidenceViewerContentProps = {

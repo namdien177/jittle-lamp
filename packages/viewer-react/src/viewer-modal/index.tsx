@@ -49,7 +49,8 @@ export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
   const shortcutsEnabled = props.open && shortcutsOn && !embedded && !sheetOpen;
   const durationSeconds = (props.videoDurationHintMs ?? 0) / 1000;
   const timelineComments = useMemo(() => commentPins(props.comments, durationSeconds), [props.comments, durationSeconds]);
-  useShortcuts({ "?": () => setSheetOpen(true) }, shortcutsEnabled);
+  const { neighbours } = props;
+  useShortcuts({ "?": () => setSheetOpen(true), "[": () => neighbours?.onPrevious?.(), "]": () => neighbours?.onNext?.() }, shortcutsEnabled);
 
   const { open, contextMenu, openItem, mergeDialog, onContextMenuClose, onOpenItemClose, onClose } = props;
   useEffect(() => {
@@ -118,6 +119,7 @@ export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
         <ShortcutSheet
           enabled={shortcutsOn}
           comments={props.comments !== undefined}
+          neighbours={neighbours !== undefined}
           skipGaps={(props.gapMarkersMs?.length ?? 0) > 0}
           onEnabledChange={setShortcutsOn}
           onClose={() => setSheetOpen(false)}

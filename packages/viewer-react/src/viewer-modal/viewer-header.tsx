@@ -2,6 +2,8 @@ import type * as React from "react";
 import {
   ArrowLeft,
   ArrowRightLeft,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CopyPlus,
   Download,
@@ -51,8 +53,8 @@ function moreItems(props: HeaderProps): ViewerMenuItem[] {
   if (props.onDownloadZip) {
     items.push({ key: "download", label: props.downloadingZip ? "Preparing…" : "Download ZIP", icon: <Download {...ICON} />, disabled: props.downloadingZip === true, onSelect: props.onDownloadZip });
   }
-  if (props.onCopyEvidence) items.push({ key: "duplicate", label: "Copy to a workspace", icon: <CopyPlus {...ICON} />, separated: true, onSelect: props.onCopyEvidence });
-  if (props.onTransferEvidence) items.push({ key: "transfer", label: "Transfer", icon: <ArrowRightLeft {...ICON} />, onSelect: props.onTransferEvidence });
+  if (props.onCopyEvidence) items.push({ key: "duplicate", label: "Copy to another organisation", icon: <CopyPlus {...ICON} />, separated: true, onSelect: props.onCopyEvidence });
+  if (props.onTransferEvidence) items.push({ key: "transfer", label: "Move to another organisation", icon: <ArrowRightLeft {...ICON} />, onSelect: props.onTransferEvidence });
   items.push({ key: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard {...ICON} />, hint: "?", separated: true, onSelect: props.onShowShortcuts });
   return items;
 }
@@ -68,12 +70,27 @@ function Leading(props: HeaderProps): React.JSX.Element | null {
   );
 }
 
+function Neighbours(props: { neighbours: NonNullable<ViewerModalProps["neighbours"]> }): React.JSX.Element {
+  const { onPrevious, onNext } = props.neighbours;
+  return (
+    <div className="jl-vm-neighbours">
+      <button type="button" className="jl-vm-icon" aria-label="Previous recording" data-tip="Previous recording ([)" disabled={!onPrevious} onClick={() => onPrevious?.()}>
+        <ChevronUp aria-hidden size={17} />
+      </button>
+      <button type="button" className="jl-vm-icon" aria-label="Next recording" data-tip="Next recording (])" disabled={!onNext} onClick={() => onNext?.()}>
+        <ChevronDown aria-hidden size={17} />
+      </button>
+    </div>
+  );
+}
+
 export function ViewerHeader(props: HeaderProps): React.JSX.Element {
   const canCopy = Boolean(props.onCopyLink ?? props.onCopyReproSteps ?? props.onCopyLlmPrompt);
   const panelLabel = props.panelOpen ? "Hide panel" : "Show panel";
   return (
     <header className="jl-vm-header">
       <Leading {...props} />
+      {props.neighbours ? <Neighbours neighbours={props.neighbours} /> : null}
       <div className="jl-vm-heading">
         <h1 className="jl-vm-title" title={props.title}>{props.title}</h1>
         {props.titleMeta ? <span className="jl-vm-title-meta">{props.titleMeta}</span> : null}

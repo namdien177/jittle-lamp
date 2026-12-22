@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import {
   buildTargetEvidenceLlmPrompt,
@@ -12,10 +12,6 @@ import {
 import { useAuth } from "../auth";
 import { api, type ApiEvidenceSummary, type ApiOrganization, type ArtifactReadUrl, type FetchToken } from "../api";
 import { Button } from "../components/ui/button";
-import { SimpleDialog } from "../components/ui/dialog";
-import { Field } from "../components/ui/field";
-import { Input } from "../components/ui/input";
-import { SimpleSelect } from "../components/ui/select";
 import { StatusScreen } from "../components/status-screen";
 import { RequireAuth } from "../components/workspace/require-auth";
 import { readStartSeconds } from "../evidence-rows";
@@ -28,15 +24,14 @@ import {
 import {
   useAccountProfile,
   useAiAccessTokens,
-  useCopyEvidence,
   useCreateAiAccessToken,
-  useMoveEvidence,
   usePublicShareLink,
-  useRenameEvidence,
   useRemoteEvidence,
   useShareLinkResolution,
   type RemoteEvidenceData
 } from "../queries";
+import { findNeighbours, readLibraryState } from "../library/library-model";
+import { RecordingOrganisationDialog, RenameRecordingDialog } from "../library/recording-dialogs";
 import { ShareDialog } from "../share-dialog";
 import { useToast } from "../toast";
 import { copyToClipboard } from "../utils";
@@ -110,6 +105,7 @@ function RemoteEvidenceLoader(props: {
   startAtSeconds: number | null;
 }): React.JSX.Element {
   const navigate = useNavigate();
+  const location = useLocation();
   const auth = useAuth();
   const toast = useToast();
   const query = useRemoteEvidence({
@@ -130,10 +126,8 @@ function RemoteEvidenceLoader(props: {
     queryFn: () => api.loadEvidence(stableGetToken, loaded!.evidenceId, loaded?.orgId),
     enabled: isDiscussionEnabled && Boolean(loaded),
   });
-  const [renameValue, setRenameValue] = useState("");
   const discussion = useEvidenceDiscussion(loaded, isDiscussionEnabled);
   const createAiToken = useCreateAiAccessToken();
-  const renameEvidence = useRenameEvidence();
 
   if (loaded) {
     latestUrlsRef.current = { videoReadUrl: loaded.videoReadUrl, archiveReadUrl: loaded.archiveReadUrl };
@@ -188,33 +182,18 @@ function RemoteEvidenceLoader(props: {
   const isCreator = currentUserId !== null && loaded.evidence.createdBy === currentUserId;
   const canRenameEvidence =
     isCreator || membership?.role === "owner" || membership?.role === "admin" || membership?.role === "moderator";
+  const title = loaded.evidence.title || loaded.session.archive.name;
   const closeDialog = (): void => setDialog(null);
-
-  const openRenameDialog = (): void => {
-    setRenameValue(loaded.evidence.title || loaded.session.archive.name);
-    setDialog("rename");
+  const library = readLibraryState(location.state);
+  const neighbours = findNeighbours(library?.recordingIds ?? [], loaded.evidenceId);
+  // Takes this one's place in the history, so Back still leads to the list.
+  const openNeighbour = (id: string | null): (() => void) | null => {
+    if (id === null) return null;
+    return () => void navigate(`/evidence/${encodeURIComponent(id)}`, { replace: true, state: location.state });
   };
-
-  const submitRename = (): void => {
-    const title = renameValue.trim();
-    if (title.length === 0 || title === loaded.evidence.title) {
-      closeDialog();
-      return;
-    }
-    renameEvidence.mutate(
-      { evidenceId: loaded.evidenceId, title },
-      {
-        onSuccess: () => {
-          toast.success("Evidence renamed", title);
-          closeDialog();
-        },
-        onError: (error) =>
-          toast.error(
-            "Rename failed",
-            error instanceof Error ? error.message : undefined,
-          ),
-      },
-    );
+  const close = (): void => {
+    if (library) void navigate(-1);
+    else void navigate("/evidence");
   };
 
   const fetchVideoBytes = async (): Promise<Uint8Array | null> => {
@@ -301,7 +280,7 @@ function RemoteEvidenceLoader(props: {
         recordingBytesInitial={loaded.session.recordingBytes}
         fetchVideoBytes={fetchVideoBytes}
         onVideoError={handleVideoError}
-        onClose={() => navigate("/evidence")}
+        onClose={close}
         closeLabel="Back to recordings"
         viewerMode="page"
         linkUrl={linkUrl}
@@ -314,8 +293,9 @@ function RemoteEvidenceLoader(props: {
         recordedBy={infoQuery.data?.evidence.createdByProfile ?? loaded.evidence.createdByProfile ?? null}
         discussion={discussion}
         actions={{
+          ...(neighbours ? { neighbours: { onPrevious: openNeighbour(neighbours.previousId), onNext: openNeighbour(neighbours.nextId) } } : {}),
           ...(membership ? { onShare: () => setDialog("share") } : {}),
-          ...(canRenameEvidence ? { onRename: openRenameDialog, renaming: renameEvidence.isPending } : {}),
+          ...(canRenameEvidence ? { onRename: () => setDialog("rename") } : {}),
           onCopyEvidence: () => setDialog("copy"),
           onCopyLlmPrompt: () => void copyLlmPrompt(),
           copyingLlmPrompt: createAiToken.isPending || aiTokensQuery.isFetching,
@@ -324,148 +304,15 @@ function RemoteEvidenceLoader(props: {
       />
       {dialog === "share" ? <ShareDialog evidence={loaded.evidence} onClose={closeDialog} /> : null}
       {dialog === "copy" || dialog === "transfer" ? (
-        <WorkspaceEvidenceActionDialog
-          evidence={loaded.evidence}
+        <RecordingOrganisationDialog
+          recording={loaded.evidence}
           action={dialog}
           organizations={accountQuery.data?.organizations ?? []}
           onClose={closeDialog}
         />
       ) : null}
-      <SimpleDialog
-        open={dialog === "rename"}
-        onClose={() => closeDialog()}
-        size="sm"
-        title="Rename evidence"
-        description="Keep it searchable."
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => closeDialog()}
-              disabled={renameEvidence.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={submitRename}
-              disabled={
-                renameEvidence.isPending ||
-                renameValue.trim().length === 0 ||
-                renameValue.trim() === loaded.evidence.title
-              }
-            >
-              {renameEvidence.isPending ? "Saving…" : "Save"}
-            </Button>
-          </>
-        }
-      >
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitRename();
-          }}
-        >
-          <Field label="Session name">
-            <Input
-              autoFocus
-              value={renameValue}
-              onChange={(event) => setRenameValue(event.currentTarget.value)}
-              maxLength={200}
-            />
-          </Field>
-        </form>
-      </SimpleDialog>
+      {dialog === "rename" ? <RenameRecordingDialog recording={{ id: loaded.evidenceId, title }} onClose={closeDialog} /> : null}
     </>
-  );
-}
-
-function WorkspaceEvidenceActionDialog(props: {
-  evidence: ApiEvidenceSummary;
-  action: "copy" | "transfer";
-  organizations: ApiOrganization[];
-  onClose: () => void;
-}): React.JSX.Element {
-  const toast = useToast();
-  const copyEvidence = useCopyEvidence();
-  const moveEvidence = useMoveEvidence();
-  const targetOrganizations = props.organizations.filter(
-    (org) => org.id !== props.evidence.orgId,
-  );
-  const [targetOrgId, setTargetOrgId] = useState(
-    targetOrganizations[0]?.id ?? "",
-  );
-  const targetOrg = targetOrganizations.find((org) => org.id === targetOrgId);
-  const mutation = props.action === "copy" ? copyEvidence : moveEvidence;
-  const busy = mutation.isPending;
-  const verb = props.action === "copy" ? "Copy" : "Transfer";
-
-  const submit = (): void => {
-    if (!targetOrgId || busy) return;
-    mutation.mutate(
-      { evidenceId: props.evidence.id, targetOrgId },
-      {
-        onSuccess: () => {
-          toast.success(
-            props.action === "copy" ? "Evidence copied" : "Evidence transferred",
-            targetOrg ? `${props.evidence.title} -> ${targetOrg.name}` : undefined,
-          );
-          props.onClose();
-        },
-        onError: (error) =>
-          toast.error(
-            `${verb} failed`,
-            error instanceof Error ? error.message : undefined,
-          ),
-      },
-    );
-  };
-
-  return (
-    <SimpleDialog
-      open
-      onClose={props.onClose}
-      size="sm"
-      title={`${verb} evidence`}
-      description={
-        props.action === "copy"
-          ? "Create a separate evidence entry in another workspace."
-          : "Move this evidence to another workspace and invalidate existing share links."
-      }
-      footer={
-        <>
-          <Button variant="ghost" size="sm" onClick={props.onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={submit}
-            disabled={busy || targetOrganizations.length === 0 || !targetOrgId}
-          >
-            {busy ? `${verb}ing…` : verb}
-          </Button>
-        </>
-      }
-    >
-      {targetOrganizations.length === 0 ? (
-        <p className="text-base text-muted-foreground">
-          Join or create another workspace before using this action.
-        </p>
-      ) : (
-        <Field label="Destination workspace">
-          <SimpleSelect
-            ariaLabel="Destination workspace"
-            value={targetOrgId}
-            onValueChange={setTargetOrgId}
-            options={targetOrganizations.map((org) => ({
-              label: org.name,
-              value: org.id,
-            }))}
-          />
-        </Field>
-      )}
-    </SimpleDialog>
   );
 }
 
@@ -532,6 +379,8 @@ export function CloudEvidencePage(): React.JSX.Element {
   if (!evidenceId) return <StatusScreen tone="error" title="Missing evidence id" />;
   return (
     <RemoteEvidenceLoader
+      // Each recording starts afresh: its video goes first again, and no dialog stays open.
+      key={evidenceId}
       evidenceId={evidenceId}
       orgId={searchParams.get("orgId") ?? undefined}
       startAtSeconds={readStartSeconds(searchParams)}

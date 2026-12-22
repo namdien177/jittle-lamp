@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { MigrationStatus } from "@jittle-lamp/shared";
 import {
+	keepPreviousData,
 	QueryClient,
 	useMutation,
 	useQuery,
@@ -438,6 +439,8 @@ export function useEvidences(
 		queryKey: queryKeys.evidences(options),
 		queryFn: () => api.listEvidences(getToken, options),
 		enabled: auth.isLoaded && Boolean(auth.isSignedIn),
+		// The last list stays on screen while a search, filter or page loads.
+		placeholderData: keepPreviousData,
 	});
 }
 
