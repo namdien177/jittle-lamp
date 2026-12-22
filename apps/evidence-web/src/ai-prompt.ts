@@ -101,10 +101,16 @@ export function readVisibleActivePermanentAiDebugTokenSecret(
 		.sort((left, right) => right.createdAt - left.createdAt)[0]?.token ?? null;
 }
 
+// An agent has no page to resolve "/api" against, which is what a hosted build calls the API.
+function agentApiOrigin(): string {
+	if (!apiOrigin.startsWith("/")) return apiOrigin;
+	return `${window.location.origin}${apiOrigin}`;
+}
+
 // The guide says how to read, mark and record evidence. Prompts only hand over the token and the
 // evidence, so they stay right when the guide changes.
 export function buildAiEvidencePrompt(token: string): string {
-	return `Read ${apiOrigin}/llms.txt before you work with Jittle Lamp evidence, and follow it.
+	return `Read ${agentApiOrigin()}/llms.txt before you work with Jittle Lamp evidence, and follow it.
 
 Send this header with every request:
 Authorization: Bearer ${token}
@@ -122,10 +128,10 @@ export function buildTargetEvidenceLlmPrompt(input: {
 	const query = input.orgId
 		? `?${new URLSearchParams({ orgId: input.orgId }).toString()}`
 		: "";
-	const debugEndpoint = `${apiOrigin}/ai/evidences/${encodeURIComponent(input.evidenceId)}/debug${query}`;
+	const debugEndpoint = `${agentApiOrigin()}/ai/evidences/${encodeURIComponent(input.evidenceId)}/debug${query}`;
 	const title = input.title?.trim();
 
-	return `Read ${apiOrigin}/llms.txt and follow it to investigate this Jittle Lamp evidence now.
+	return `Read ${agentApiOrigin()}/llms.txt and follow it to investigate this Jittle Lamp evidence now.
 
 ${title ? `Title: ${title}\n` : ""}Link: ${input.evidenceUrl}
 Evidence id: ${input.evidenceId}
