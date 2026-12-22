@@ -45,4 +45,10 @@ async function prepareDatabase(): Promise<void> {
   await db.insert(organizationMembers).values({ organizationId: organization!.id, userId: user!.id, role: "admin" });
 }
 
-await Promise.all([buildWebApp(), prepareDatabase()]);
+// The runner's browser engine is a Node program and reads the built package.
+async function buildSharedPackage(): Promise<void> {
+  const build = Bun.spawn(["bun", "run", "build:js"], { cwd: fileURLToPath(new URL("../../../../packages/shared", import.meta.url)), stdout: "ignore", stderr: "ignore" });
+  if ((await build.exited) !== 0) throw new Error("packages/shared did not build.");
+}
+
+await Promise.all([buildWebApp(), buildSharedPackage(), prepareDatabase()]);

@@ -20,6 +20,12 @@ test("E walks through what went wrong, with the video and the details alongside"
   await viewer.expectTime(secondsOf(recording.archive, RECORDED.failedSaveLog));
   await page.keyboard.press("Shift+E");
   await expect(viewer.details).toContainText("CAPACITY_MISSING");
+
+  // Past the last one it starts again.
+  await page.keyboard.press("e");
+  await expect(viewer.details).toContainText("Could not save class");
+  await page.keyboard.press("e");
+  await expect(viewer.details).toContainText("CAPACITY_MISSING");
   await page.keyboard.press("Escape");
   await expect(viewer.details).toBeHidden();
 });
@@ -75,6 +81,9 @@ test("search reads inside bodies, and filters narrow to problems or one step", a
 
   await page.getByRole("tabpanel").getByRole("button", { name: "Problems", exact: true }).click();
   await expect(viewer.row("Could not save class")).toBeVisible();
+  // The click that led to the problems stays; what came before it goes.
+  await expect(viewer.row("Click Save")).toHaveCount(1);
+  await expect(viewer.row("Input Name")).toHaveCount(0);
   await expect(viewer.row("Input Capacity")).toHaveCount(0);
   await page.getByRole("tabpanel").getByRole("button", { name: "Problems", exact: true }).click();
 
@@ -155,9 +164,16 @@ test("a recording with thousands of requests stays light and reaches its last on
   expect(await viewer.rows.count()).toBeLessThan(80);
   await viewer.rows.first().hover();
   await page.mouse.wheel(0, 1_000_000);
-  // The last row only lands in view when every row is as tall as the list assumes.
   await expect(viewer.row("/poll/2999")).toBeInViewport({ ratio: 1 });
   expect(await viewer.rows.count()).toBeLessThan(80);
+
+  // The rows that are not drawn take the space of drawn ones, so the scrollbar tells the truth.
+  const { listHeight, rowHeight } = await viewer.rows.last().evaluate((row) => {
+    let list = row.parentElement!;
+    while (list.scrollHeight <= list.clientHeight) list = list.parentElement!;
+    return { listHeight: list.scrollHeight, rowHeight: row.getBoundingClientRect().height };
+  });
+  expect(Math.round(listHeight / rowHeight)).toBe(3000);
 });
 
 test("a narrow window stacks the panel under an uncropped video", async ({ page, addRecording }) => {

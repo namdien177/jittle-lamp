@@ -7,9 +7,10 @@ test("search goes to a page by any of its words, or to a recording", async ({ pa
   const search = page.getByRole("combobox", { name: "Search", exact: true });
 
   await page.keyboard.press("ControlOrMeta+k");
-  await search.fill("storage");
-  await page.getByRole("option", { name: /^Storage/ }).click();
-  await expect(page).toHaveURL(/\/storage$/);
+  await search.fill("fernwood audit");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.getByRole("option", { name: /^Activity/ }).click();
+  await expect(page).toHaveURL(/\/activity$/);
 
   await page.keyboard.press("ControlOrMeta+k");
   await search.fill("refund");
@@ -50,37 +51,43 @@ test("the theme and the sidebar stay as they were left", async ({ page }) => {
   await expect.poll(contentStart).not.toBe(before.start);
 });
 
-const PAGES = [
-  "/evidence",
-  "/test-cases",
-  "/documents",
-  "/organisations",
-  "/organisations/:org",
-  "/organisations/:org/roles",
-  "/organisations/:org/invitations",
-  "/organisations/:org/activity",
-  "/organisations/:org/evidences",
-  "/organisations/:org/storage",
-  "/organisations/:org/options",
-  "/settings",
-  "/settings/ai-tokens",
-  "/settings/api-tokens",
-  "/settings/migration",
-  "/quick-view",
-  "/privacy"
-];
+/** Every page and the place the sidebar marks for it. */
+const PAGES: Record<string, string | null> = {
+  "/evidence": "Recordings",
+  "/test-cases": "Test cases",
+  "/test-cases/review": "Review queue",
+  "/test-cases/import": "Import",
+  "/test-cases/settings/variables": "Variables",
+  "/test-cases/settings/webhooks": "Webhooks",
+  "/documents": null,
+  "/organisations": "Organisations",
+  "/organisations/:org": "Members",
+  "/organisations/:org/roles": "Roles",
+  "/organisations/:org/invitations": "Invitations",
+  "/organisations/:org/activity": "Activity",
+  "/organisations/:org/evidences": "Recording tags",
+  "/organisations/:org/storage": "Storage",
+  "/organisations/:org/options": "Options",
+  "/settings": "Profile",
+  "/settings/ai-tokens": "AI tokens",
+  "/settings/api-tokens": "API tokens",
+  "/settings/migration": "Migration",
+  "/quick-view": null,
+  "/privacy": null
+};
 
 for (const width of [1440, 390]) {
-  test(`every page opens clean and fits at ${width}px`, async ({ page, account, addRecording }) => {
+  test(`every page opens clean, fits and marks its place at ${width}px`, async ({ page, account, addRecording }) => {
     test.slow();
     await addRecording();
     await page.setViewportSize({ width, height: 900 });
-    for (const path of PAGES) {
+    for (const [path, place] of Object.entries(PAGES)) {
       await test.step(path, async () => {
         await page.goto(path.replace(":org", account.orgId));
         await expect(page.getByRole("heading").first()).toBeVisible();
         await expect(page.getByText(/something went wrong|page not found/i)).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), "sideways scrolling").toBeLessThanOrEqual(width);
+        if (width === 1440) await expect(page.locator('nav a[aria-current="page"]')).toHaveText(place ? [place] : []);
       });
     }
   });

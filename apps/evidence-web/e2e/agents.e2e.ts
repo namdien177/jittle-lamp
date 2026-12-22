@@ -1,5 +1,7 @@
+import { writeFileSync } from "node:fs";
+
 import { Agent } from "./support/agent";
-import { clock, momentsOf, sampleArchive } from "./support/evidence";
+import { clock, momentsOf, sampleArchive, zipRecording } from "./support/evidence";
 import { expect, readClipboard, test } from "./support/fixtures";
 import { RECORDED } from "./support/record-class-app";
 import { Viewer } from "./support/viewer";
@@ -73,6 +75,49 @@ test("what an agent finds is marked where the next person looks", async ({ page,
   const next = await agent.ask("GET", `/ai/evidences/${recording.id}/debug`);
   expect(next.comments.map((comment: { offsetMs: number | null }) => comment.offsetMs)).toEqual([momentsOf(recording.archive).saving * 1000, null]);
   expect(next.tags.map((tag: { name: string }) => tag.name)).toEqual(["Bug", "Classes"]);
+});
+
+test("an agent with the MCP server records, investigates and marks without calling the API itself", async ({ page, account, mcp }, testInfo) => {
+  await account.createTag("Bug");
+  const zipPath = testInfo.outputPath("recording.zip");
+  writeFileSync(zipPath, zipRecording(sampleArchive({ name: "Recorded over MCP" })));
+  const uploaded = await mcp.use("upload_evidence_zip", { zipPath, orgId: account.orgId, title: "Recorded over MCP" });
+  const evidenceId = uploaded.evidence.id;
+  expect(uploaded.gaps).toEqual([]);
+
+  const { recording } = await mcp.use("get_evidence_debug", { evidenceId });
+  const [problem] = recording.problems;
+  const { events } = await mcp.use("find_evidence_events", { evidenceId, section: "network", q: "capacity_missing" });
+  expect(events.map((event: { id: string }) => event.id)).toEqual([problem.eventId]);
+  const { event } = await mcp.use("get_evidence_event", { evidenceId, eventId: problem.eventId });
+  expect(event.payload.response.body.value).toContain("capacity is required");
+
+  await mcp.use("create_evidence_comment", { evidenceId, body: `${problem.time} The request has no capacity.` });
+  const { tags } = await mcp.use("list_evidence_tags", { orgId: account.orgId });
+  await mcp.use("set_evidence_tags", { evidenceId, tagIds: [tags[0].id] });
+
+  await Viewer.open(page, `/evidence/${evidenceId}`);
+  await expect(page.getByRole("button", { name: `Go to comment at ${problem.time}` })).toBeVisible();
+  await page.goto("/evidence");
+  await expect(page.locator("[data-recording]").filter({ hasText: "Recorded over MCP" })).toBeVisible();
+  await expect(page.getByText("Bug", { exact: true }).first()).toBeVisible();
+});
+
+test("a comment that cannot be sent is kept, and can be sent again", async ({ page, addRecording }) => {
+  const recording = await addRecording();
+  const viewer = await Viewer.open(page, recording.path);
+  await page.route("**/comments", (route) => route.abort());
+  await page.keyboard.press("c");
+  await page.keyboard.type("Typed on a train");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tabpanel").getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("Leave a comment")).toHaveValue("Typed on a train");
+
+  await page.unroute("**/comments");
+  await page.getByRole("button", { name: "Send comment" }).click();
+  await expect(page.locator(".jl-vm-comment")).toHaveCount(1);
+  await expect(page.getByLabel("Leave a comment")).toHaveValue("");
+  await expect(viewer.rows).toHaveCount(0);
 });
 
 test("a comment a person leaves on the video reaches an agent with its moment", async ({ page, agent, addRecording }) => {
