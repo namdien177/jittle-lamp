@@ -180,17 +180,15 @@ const searchTextOf = (item: TimelineItem): string => {
 	return `${item.label}\n${JSON.stringify(item.payload)}`;
 };
 
-const isProblem = (item: TimelineItem): boolean => {
-	const severity = timelineSeverity(item);
-	return severity === "error" || severity === "warn";
-};
-
 export const listRecordingEvents = (
 	archive: SessionArchive,
 	filter: EventFilter,
 ) => {
 	const query = filter.query.trim().toLowerCase();
 	const timeline = buildTimeline(archive);
+	const problemIds = new Set(
+		deriveProblems(timeline).map((problem) => problem.id),
+	);
 	const scoped =
 		filter.stepId === null
 			? timeline
@@ -205,7 +203,7 @@ export const listRecordingEvents = (
 				return false;
 			if (filter.fromMs !== null && item.offsetMs < filter.fromMs) return false;
 			if (filter.toMs !== null && item.offsetMs > filter.toMs) return false;
-			if (filter.problemsOnly && !isProblem(item)) return false;
+			if (filter.problemsOnly && !problemIds.has(item.id)) return false;
 			return !query || searchTextOf(item).toLowerCase().includes(query);
 		})
 		.map(describeEvent);

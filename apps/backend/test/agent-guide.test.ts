@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { safeParseSessionArchiveJson } from "@jittle-lamp/shared";
+import {
+	archiveActionPayloadSchema,
+	networkEventSchema,
+	safeParseSessionArchiveJson,
+} from "@jittle-lamp/shared";
 
 import { createApp } from "../src/app";
 import { buildAgentGuide } from "../src/services/agent-guide";
@@ -60,5 +64,26 @@ describe("agent guide", () => {
 		);
 		if (!parsed.success) throw parsed.error;
 		expect(findRecordingGaps(parsed.data)).toEqual([]);
+	});
+
+	it("shows event payloads an upload accepts", () => {
+		const payloads = [...guide.matchAll(/`(\{"kind".+?\})` \|/g)].map(
+			([, payload = ""]) => JSON.parse(payload),
+		);
+		expect(payloads.map(({ kind, type }) => type ?? kind)).toEqual([
+			"input",
+			"navigation",
+			"submit",
+			"keyboard",
+			"error",
+			"network",
+		]);
+		for (const payload of payloads) {
+			const schema =
+				payload.kind === "network"
+					? networkEventSchema.strict()
+					: archiveActionPayloadSchema;
+			expect(schema.safeParse(payload).error).toBeUndefined();
+		}
 	});
 });

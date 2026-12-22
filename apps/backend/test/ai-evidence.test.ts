@@ -105,6 +105,18 @@ const fullArchive: SessionArchive = {
 					args: [],
 				},
 			},
+			{
+				id: "con-warning",
+				seq: 6,
+				at: at(28),
+				tags: [],
+				payload: {
+					kind: "console",
+					level: "warn",
+					message: "A component is deprecated",
+					args: [],
+				},
+			},
 		],
 		network: [
 			{
@@ -410,7 +422,7 @@ describe("AI evidence context", () => {
 				},
 				startedAt: at(0),
 				durationMs: 40_000,
-				counts: { actions: 2, requests: 2, console: 1, problems: 2 },
+				counts: { actions: 2, requests: 2, console: 2, problems: 2 },
 				steps: [
 					{
 						stepId: "open",
@@ -525,6 +537,7 @@ describe("AI evidence context", () => {
 				"act-save",
 				"net-save",
 				"con-1",
+				"con-warning",
 			]);
 			expect(page.events[4]).toEqual(
 				expect.objectContaining({
@@ -542,6 +555,7 @@ describe("AI evidence context", () => {
 
 		it.each([
 			["section=network", ["net-list", "net-save"]],
+			// The same list as recording.problems: warnings are not among them.
 			["problems=true", ["net-save", "con-1"]],
 			["stepId=open", ["act-open", "net-list"]],
 			["fromMs=25000&toMs=26000", ["act-save", "net-save"]],
@@ -559,11 +573,11 @@ describe("AI evidence context", () => {
 
 		it("pages through the list", async () => {
 			const first = await listEvents("limit=4");
-			expect(first).toMatchObject({ total: 6, offset: 0, nextOffset: 4 });
+			expect(first).toMatchObject({ total: 7, offset: 0, nextOffset: 4 });
 			expect(first.events).toHaveLength(4);
 			const last = await listEvents("limit=4&offset=4");
-			expect(last).toMatchObject({ total: 6, offset: 4, nextOffset: null });
-			expect(idsOf(last)).toEqual(["net-save", "con-1"]);
+			expect(last).toMatchObject({ total: 7, offset: 4, nextOffset: null });
+			expect(idsOf(last)).toEqual(["net-save", "con-1", "con-warning"]);
 		});
 
 		it.each(["limit=0", "limit=201", "section=video", "offset=-1"])(
