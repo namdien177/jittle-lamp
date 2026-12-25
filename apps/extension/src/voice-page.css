@@ -1,0 +1,93 @@
+/* What the voice setup and the transcript panel share. The colours are the viewer's (shell.ts in
+   packages/viewer-react): green says what to press, amber and red say what is wrong. */
+:root {
+  --bg: #ffffff;
+  --hover: #f5f5f7;
+  --stage: #f3f3f5;
+  --text: #1c1d21;
+  --soft: #4b4e55;
+  --muted: #696d76;
+  --border: #e7e7ea;
+  --border-strong: #d3d3d9;
+  --accent: #178a42;
+  --accent-on: #ffffff;
+  --warn: #a86400;
+  --danger: #d0293a;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1012;
+    --hover: #1a1b1f;
+    --stage: #17181b;
+    --text: #eeeff1;
+    --soft: #b4b7be;
+    --muted: #8b8f98;
+    --border: #24252a;
+    --border-strong: #34353c;
+    --accent: #22c55e;
+    --accent-on: #06120a;
+    --warn: #e5a13a;
+    --danger: #f0505c;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+
+button, select, input { font: inherit; color: inherit; margin: 0; }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms var(--ease), background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+button:hover:not(:disabled) { background: var(--hover); }
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { opacity: 0.45; cursor: default; }
+button[data-primary="true"] { border-color: transparent; background: var(--accent); color: var(--accent-on); }
+button[data-primary="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+button svg { width: 16px; height: 16px; flex: 0 0 auto; }
+.text-button { height: 28px; padding: 0 8px; border-color: transparent; background: transparent; color: var(--soft); }
+
+select {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  text-overflow: ellipsis;
+}
+input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+:is(button, select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.note { color: var(--muted); }
+.note[data-tone="good"] { color: var(--accent); }
+.note[data-tone="warn"] { color: var(--warn); }
+.note[data-tone="bad"] { color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

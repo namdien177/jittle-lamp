@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
 	archiveActionPayloadSchema,
+	archiveVoiceSchema,
 	networkEventSchema,
 	safeParseSessionArchiveJson,
 } from "@jittle-lamp/shared";
@@ -64,6 +65,13 @@ describe("agent guide", () => {
 		);
 		if (!parsed.success) throw parsed.error;
 		expect(findRecordingGaps(parsed.data)).toEqual([]);
+	});
+
+	it("shows a voice an upload accepts", () => {
+		const example = /`"voice": (\{.+\})`/.exec(guide)?.[1] ?? "";
+		const parsed = archiveVoiceSchema.strict().safeParse(JSON.parse(example));
+		expect(parsed.error).toBeUndefined();
+		expect(parsed.data?.lines).toHaveLength(1);
 	});
 
 	it("shows event payloads an upload accepts", () => {

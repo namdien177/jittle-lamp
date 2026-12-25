@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 
 type ShortcutGroup = { title: string; rows: ReadonlyArray<{ keys: readonly string[]; label: string }> };
 
-function shortcutGroups(options: { comments: boolean; neighbours: boolean; tabCount: number; skipGaps: boolean }): ShortcutGroup[] {
+function shortcutGroups(options: { comments: boolean; neighbours: boolean; tabCount: number; skipGaps: boolean; voice: boolean; subtitles: boolean }): ShortcutGroup[] {
   return [
     {
       title: "Find the problem",
@@ -26,6 +26,8 @@ function shortcutGroups(options: { comments: boolean; neighbours: boolean; tabCo
         { keys: ["<", ">"], label: "Slower or faster" },
         ...(options.skipGaps ? [{ keys: ["S"], label: "Skip idle gaps" }] : []),
         { keys: ["M"], label: "Mute" },
+        ...(options.voice ? [{ keys: ["V"], label: "Voice on or off" }] : []),
+        ...(options.subtitles ? [{ keys: ["T"], label: "Subtitles on or off" }] : []),
         { keys: ["F"], label: "Full screen" }
       ]
     }
@@ -37,6 +39,9 @@ export function ShortcutSheet(props: {
   comments: boolean;
   neighbours: boolean;
   skipGaps: boolean;
+  voice: boolean;
+  subtitles: boolean;
+  tabCount: number;
   onEnabledChange: (enabled: boolean) => void;
   onClose: () => void;
 }): React.JSX.Element {
@@ -70,7 +75,7 @@ export function ShortcutSheet(props: {
           <button ref={closeRef} type="button" className="jl-vm-icon" aria-label="Close" onClick={props.onClose}><X aria-hidden size={16} /></button>
         </header>
         <div className="jl-vm-sheet-groups">
-          {shortcutGroups({ comments: props.comments, neighbours: props.neighbours, skipGaps: props.skipGaps, tabCount: props.comments ? 5 : 4 }).map((group) => (
+          {shortcutGroups(props).map((group) => (
             <section key={group.title}>
               <h3>{group.title}</h3>
               <dl>

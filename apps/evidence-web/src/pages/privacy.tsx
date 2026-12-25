@@ -12,6 +12,10 @@ const SECTIONS: Array<{ heading: string; body: string }> = [
     body: "A recording can include the page URL, screen recording, network request and response details, console output, and other diagnostic events from the captured browser session. This data may include personal or sensitive information if it appears in the pages, requests, or responses you record.",
   },
   {
+    heading: "Your voice",
+    body: "The microphone is recorded only while you record with your voice turned on. What you say becomes text on your own computer. When you upload the recording, the sound and the text are uploaded with it, and anyone you share it with can hear and read them.",
+  },
+  {
     heading: "How data is used",
     body: "Captured data is used to help you replay, review, debug, and share browser sessions. We do not sell your data. We do not use captured session data for advertising.",
   },
@@ -38,7 +42,7 @@ export function PrivacyPage(): React.JSX.Element {
           Privacy Policy
         </h1>
         <p className="mt-2 text-base text-muted-foreground">
-          Last updated: April 27, 2026
+          Last updated: December 25, 2026
         </p>
         <div className="mt-10 max-w-prose space-y-8">
           {SECTIONS.map((section) => (

@@ -123,6 +123,20 @@ const describeTestRun = ({ recorder }: SessionArchive) => {
 	};
 };
 
+/** What was said while recording, or null when nobody spoke. */
+const describeVoice = ({ voice }: SessionArchive) => {
+	if (!voice) return null;
+	return {
+		language: voice.language,
+		durationMs: voice.durationMs,
+		lines: voice.lines.slice(0, MAX_OUTLINE_ROWS).map((line) => ({
+			eventId: line.id,
+			...toMoment(line.startMs),
+			text: line.text,
+		})),
+	};
+};
+
 export const outlineRecording = (archive: SessionArchive) => {
 	const problems = deriveProblems(buildTimeline(archive));
 	const { actions, console: logs, network } = archive.sections;
@@ -159,6 +173,7 @@ export const outlineRecording = (archive: SessionArchive) => {
 			cause: problem.cause,
 		})),
 		notes: archive.notes,
+		voice: describeVoice(archive),
 		gaps: findRecordingGaps(archive),
 	};
 };
@@ -181,6 +196,8 @@ const describeEvent = (item: TimelineItem) => {
 
 const searchTextOf = (item: TimelineItem): string => {
 	if (item.payload.kind === "network") return requestSearchText(item.payload);
+	// The label is everything that was said.
+	if (item.payload.kind === "voice") return item.label;
 	return `${item.label}\n${JSON.stringify(item.payload)}`;
 };
 

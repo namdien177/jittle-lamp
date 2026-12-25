@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live transcript - Jittle Lamp</title>
+    <link rel="stylesheet" href="./voice-page.css" />
+    <link rel="stylesheet" href="./voice-panel.css" />
+  </head>
+  <body>
+    <header>
+      <div class="state-row">
+        <p class="state" data-role="state" data-look="idle"><span class="dot" aria-hidden="true"></span><span data-role="state-label" role="status">Not recording</span> <span class="time" data-role="time"></span></p>
+        <button type="button" data-role="mute" hidden></button>
+      </div>
+      <div class="level" data-role="level" data-wide="true"></div>
+      <p class="note" data-role="note" role="status" data-tone="warn" hidden></p>
+    </header>
+
+    <main>
+      <div class="scroller" data-role="scroller" tabindex="0" aria-label="Transcript">
+        <ol class="lines" data-role="lines" role="log" aria-label="What you said"></ol>
+        <p class="line interim" data-role="interim" aria-hidden="true" hidden><span></span><span data-role="interim-text"></span></p>
+        <div class="empty" data-role="empty">
+          <p data-role="empty-text"></p>
+          <button type="button" data-role="empty-setup" hidden>Open the voice setup</button>
+        </div>
+      </div>
+      <button type="button" class="latest" data-role="latest" hidden></button>
+    </main>
+
+    <footer>
+      <label><input type="checkbox" data-role="opens" /> Open when I start recording</label>
+      <button type="button" class="text-button" data-role="setup">Voice setup</button>
+    </footer>
+    <script type="module" src="./voice-panel.js"></script>
+  </body>
+</html>

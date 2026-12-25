@@ -445,7 +445,7 @@ export type EvidenceUploadArtifactKind =
 	| "attachment";
 
 export type ManualEvidenceUploadArtifact = {
-	key: "recording" | "archive";
+	key: "recording" | "archive" | "voice";
 	kind: EvidenceUploadArtifactKind;
 	mimeType: string;
 	bytes: number;

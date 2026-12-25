@@ -2,11 +2,16 @@ import { z } from "zod/v4";
 import { storePendingRecording, readPendingRecording, deletePendingRecording } from "./pending-recording";
 import {
   compactSessionArchive,
+  maxVoiceUploadBytes,
   offscreenRequestSchema,
   toExtensionWireArchive,
   type OffscreenRequest,
   type OffscreenResponse,
-  type SessionArchive
+  type SessionArchive,
+  type VoiceCapture,
+  voiceArtifactMimeType,
+  voiceFileName,
+  voiceMimeType
 } from "@jittle-lamp/shared";
 
 import {
@@ -18,6 +23,8 @@ import {
   captureWithTimeout,
   getRecordingCapturePolicy
 } from "./recording-capture-policy";
+import { VoiceMonitor } from "./voice-monitor";
+import { VoiceSession, type VoiceTake } from "./voice-session";
 
 declare const __JITTLE_LAMP_API_ORIGIN__: string | undefined;
 declare const __JITTLE_LAMP_WEB_ORIGIN__: string | undefined;
@@ -64,6 +71,9 @@ type ActiveRecorderState = {
   audioContext: AudioContext | null;
   durationClock: RecordingDurationClock;
   byteBudget: RecordingByteBudget;
+  voice: VoiceSession;
+  /** Why the voice did not start with the recording. */
+  voiceError: string | null;
 };
 
 type CompanionWriteResult =
@@ -98,20 +108,31 @@ type CompanionHealthPayload = {
 const cloudUploadStartSchema = z.object({
   evidenceId: z.string().min(1),
   uploadSessions: z.array(z.object({
-    key: z.enum(["recording", "archive"]),
+    key: z.enum(["recording", "archive", "voice"]),
     uploadId: z.string().min(1),
     uploadUrl: z.url(),
     headers: z.object({ "content-type": z.string().min(1) })
-  })).length(2).refine((sessions) => new Set(sessions.map((session) => session.key)).size === 2)
+  }))
 });
-type CloudUploadStartPayload = z.infer<typeof cloudUploadStartSchema>;
+type CloudUploadSession = z.infer<typeof cloudUploadStartSchema>["uploadSessions"][number];
 
 type PendingCloudRetry = {
   sessionId: string;
   archive: SessionArchive;
   recordingBlob: Blob;
   jsonBlob: Blob;
+  /** Left out for a recording without a voice. */
+  voiceBlob?: Blob;
+  /** Why a voice that was wanted is missing. */
+  voiceError?: string;
   evidenceId?: string;
+};
+
+type CloudFile = {
+  key: CloudUploadSession["key"];
+  kind: "recording" | "network-log" | "attachment";
+  mimeType: string;
+  blob: Blob;
 };
 
 type VideoThumbnail = {
@@ -138,12 +159,22 @@ type StopAndExportOperation = {
   status: "pending" | "settled";
 };
 
+type CompletedRecording = {
+  sessionId: string;
+  blob: Blob;
+  durationMs: number;
+  voice: VoiceTake | null;
+  /** Why a voice that was wanted is missing. */
+  voiceError: string | null;
+};
+
 type StartRecorderInput = {
   sessionId: string;
   streamId?: string;
   captureTarget: CaptureTarget;
   captureAudio: boolean;
   playCapturedAudio: boolean;
+  voice?: VoiceCapture;
 };
 
 const thumbnailMimeType = "image/jpeg";
@@ -156,8 +187,11 @@ let pendingCloudRetry: PendingCloudRetry | null = null;
 let recoveryStorageWarning = "";
 let recorderStartOperation: RecorderStartOperation | null = null;
 let recorderStopOperation: RecorderStopOperation | null = null;
-let completedRecording: { sessionId: string; blob: Blob; durationMs: number } | null = null;
+let completedRecording: CompletedRecording | null = null;
 let stopAndExportOperation: StopAndExportOperation | null = null;
+const voiceMonitor = new VoiceMonitor();
+
+chrome.runtime.onConnect.addListener((port) => voiceMonitor.accept(port));
 
 chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
   const parsed = offscreenRequestSchema.safeParse(rawMessage);
@@ -188,9 +222,20 @@ async function handleRequest(
         captureTarget: request.captureTarget,
         captureAudio: request.captureAudio ?? (request.captureTarget === "tab"),
         playCapturedAudio: request.playTabAudio ?? false,
-        ...(request.streamId ? { streamId: request.streamId } : {})
+        ...(request.streamId ? { streamId: request.streamId } : {}),
+        ...(request.voice ? { voice: request.voice } : {})
       });
       return startedRecordingResponse();
+
+    case "jl/offscreen-turn-on-microphone": {
+      const problem = await requireActiveRecorder(request.sessionId).voice.turnOn(request.voice);
+      if (problem) return { ok: true, voiceError: problem };
+      return { ok: true };
+    }
+
+    case "jl/offscreen-mute-microphone":
+      requireActiveRecorder(request.sessionId).voice.mute();
+      return { ok: true };
 
     case "jl/offscreen-stop-recording": {
       const recordingBlob = await stopRecorder(request.sessionId);
@@ -212,6 +257,7 @@ async function handleRequest(
       return { ok: true };
 
     case "jl/offscreen-abort-recording":
+      if (activeRecorderState?.sessionId === request.sessionId) activeRecorderState.voice.discard();
       await stopRecorder(request.sessionId).catch(() => undefined);
       await deletePendingRecording(request.sessionId);
       pendingCloudRetry = null;
@@ -225,7 +271,7 @@ async function handleRequest(
       await saveArtifactsLocally(retry);
       await deletePendingRecording(request.sessionId);
       pendingCloudRetry = null;
-      return { ok: true, destination: "downloads", recordingBytes: retry.recordingBlob.size, eventBytes: retry.jsonBlob.size };
+      return { ok: true, destination: "downloads", recordingBytes: retry.recordingBlob.size, eventBytes: retry.jsonBlob.size, ...(retry.voiceError ? { voiceError: retry.voiceError } : {}) };
     }
 
     case "jl/offscreen-retry-cloud-upload": {
@@ -236,11 +282,8 @@ async function handleRequest(
       }
 
       const cloudUploadResult = await tryWriteArtifactsToCloud(
-        retry.archive,
-        retry.recordingBlob,
-        retry.jsonBlob,
-        request.cloudAuthToken,
-        retry.evidenceId
+        retry,
+        request.cloudAuthToken
       );
 
       if (!cloudUploadResult.saved) {
@@ -260,6 +303,7 @@ async function handleRequest(
         ok: true,
         recordingBytes: retry.recordingBlob.size,
         eventBytes: retry.jsonBlob.size,
+        ...(retry.voiceError ? { voiceError: retry.voiceError } : {}),
         destination: "cloud",
         cloudUrl: cloudUploadResult.cloudUrl
       };
@@ -304,30 +348,29 @@ function stopAndExport(request: StopAndExportRequest): Promise<OffscreenResponse
 async function performStopAndExport(request: StopAndExportRequest): Promise<OffscreenResponse> {
   const recordingBlob = await stopRecorder(request.sessionId);
   const metadataDurationMs = await readVideoDurationMs(recordingBlob);
-  const elapsedDurationMs = completedRecording?.sessionId === request.sessionId
-    ? completedRecording.durationMs
-    : null;
+  const completed = completedRecording?.sessionId === request.sessionId ? completedRecording : null;
+  const elapsedDurationMs = completed?.durationMs ?? null;
+  const voice = completed?.voice ?? null;
+  const voiceError = completed?.voiceError ?? null;
   const videoDurationMs = resolveRecordingDurationMs(metadataDurationMs, elapsedDurationMs);
   const finalized = finalizeArchiveForExport(
-    request.archive,
+    voice ? { ...request.archive, voice: voice.voice } : request.archive,
     recordingBlob.size,
     recordingBlob.type || "video/webm",
     videoDurationMs
   );
 
-  await retainPendingRecording({
+  const recording: PendingCloudRetry = {
     sessionId: request.sessionId,
     archive: finalized.archive,
     recordingBlob,
-    jsonBlob: finalized.jsonBlob
-  });
+    jsonBlob: finalized.jsonBlob,
+    ...(voice ? { voiceBlob: voice.blob } : {}),
+    ...(voiceError ? { voiceError } : {})
+  };
+  await retainPendingRecording(recording);
 
-  const cloudUploadResult = await tryWriteArtifactsToCloud(
-    finalized.archive,
-    recordingBlob,
-    finalized.jsonBlob,
-    request.cloudAuthToken
-  );
+  const cloudUploadResult = await tryWriteArtifactsToCloud(recording, request.cloudAuthToken);
 
   if (request.cloudRequired && !request.cloudAuthToken) {
     throw new Error("Sign in to retry the upload, or save the recording locally.");
@@ -335,10 +378,7 @@ async function performStopAndExport(request: StopAndExportRequest): Promise<Offs
 
   if (!cloudUploadResult.saved && (request.cloudAuthToken || request.cloudRequired)) {
     pendingCloudRetry = {
-      sessionId: request.sessionId,
-      archive: finalized.archive,
-      recordingBlob,
-      jsonBlob: finalized.jsonBlob,
+      ...recording,
       ...(cloudUploadResult.evidenceId ? { evidenceId: cloudUploadResult.evidenceId } : {})
     };
     await retainPendingRecording(pendingCloudRetry);
@@ -347,14 +387,10 @@ async function performStopAndExport(request: StopAndExportRequest): Promise<Offs
 
   const companionResult = cloudUploadResult.saved
     ? cloudUploadResult
-    : await tryWriteArtifactsToCompanion(
-        finalized.archive,
-        recordingBlob,
-        finalized.jsonBlob
-      );
+    : await tryWriteArtifactsToCompanion(recording);
 
   if (!companionResult.saved) {
-    await saveArtifactsLocally(pendingCloudRetry!);
+    await saveArtifactsLocally(recording);
   }
 
   await deletePendingRecording(request.sessionId);
@@ -365,32 +401,40 @@ async function performStopAndExport(request: StopAndExportRequest): Promise<Offs
     recordingBytes: recordingBlob.size,
     eventBytes: finalized.jsonBlob.size,
     destination: companionResult.saved ? companionResult.destination : "downloads",
+    ...(voiceError ? { voiceError } : {}),
     ...(companionResult.saved && companionResult.destination === "cloud" ? { cloudUrl: companionResult.cloudUrl } : {}),
     ...(companionResult.saved && companionResult.destination === "companion" ? { outputDir: companionResult.outputDir } : {})
   };
 }
 
+function cloudFilesOf(recording: PendingCloudRetry): CloudFile[] {
+  const files: CloudFile[] = [
+    { key: "recording", kind: "recording", mimeType: "video/webm", blob: recording.recordingBlob },
+    { key: "archive", kind: "network-log", mimeType: "application/json", blob: recording.jsonBlob }
+  ];
+  if (recording.voiceBlob) files.push({ key: "voice", kind: "attachment", mimeType: voiceArtifactMimeType, blob: recording.voiceBlob });
+  return files;
+}
+
 async function tryWriteArtifactsToCloud(
-  archive: SessionArchive,
-  recordingBlob: Blob,
-  jsonBlob: Blob,
-  authToken?: string,
-  replaceEvidenceId?: string
+  recording: PendingCloudRetry,
+  authToken?: string
 ): Promise<CloudWriteResult> {
+  const { archive, recordingBlob, jsonBlob, voiceBlob, evidenceId: replaceEvidenceId } = recording;
   if (!authToken) {
     return { saved: false, error: "Cloud upload skipped because no extension auth token was available." };
   }
 
-  if (recordingBlob.size > 60 * 1024 * 1024 || jsonBlob.size > 100 * 1024 * 1024) {
-    return { saved: false, error: "This recording is too large for cloud upload. Save it locally to keep the video and session archive." };
+  const isTooLarge = recordingBlob.size > 60 * 1024 * 1024 || jsonBlob.size > 100 * 1024 * 1024 || (voiceBlob?.size ?? 0) > maxVoiceUploadBytes;
+  if (isTooLarge) {
+    return { saved: false, error: "This recording is too large for cloud upload. Save it locally to keep all of its files." };
   }
 
   let startedEvidenceId: string | undefined;
 
   try {
-    const [recordingChecksum, archiveChecksum, thumbnail] = await Promise.all([
-      sha256Blob(recordingBlob),
-      sha256Blob(jsonBlob),
+    const [files, thumbnail] = await Promise.all([
+      Promise.all(cloudFilesOf(recording).map(async (file) => ({ ...file, checksum: await sha256Blob(file.blob) }))),
       createVideoThumbnail(recordingBlob)
     ]);
 
@@ -417,10 +461,7 @@ async function tryWriteArtifactsToCloud(
               thumbnailMimeType: thumbnail.mimeType
             }
           : {}),
-        artifacts: [
-          { key: "recording", kind: "recording", mimeType: "video/webm", bytes: recordingBlob.size, checksum: recordingChecksum },
-          { key: "archive", kind: "network-log", mimeType: "application/json", bytes: jsonBlob.size, checksum: archiveChecksum }
-        ]
+        artifacts: files.map(({ key, kind, mimeType, blob, checksum }) => ({ key, kind, mimeType, bytes: blob.size, checksum }))
       })
     });
 
@@ -430,15 +471,18 @@ async function tryWriteArtifactsToCloud(
 
     const payload = cloudUploadStartSchema.parse(await startResponse.json());
     startedEvidenceId = payload.evidenceId;
+    const sessions = new Map(payload.uploadSessions.map((session) => [session.key, session]));
+    const takesEveryFile = payload.uploadSessions.length === files.length && files.every((file) => sessions.has(file.key));
+    if (!takesEveryFile) {
+      throw new Error("The server did not ask for exactly the files of this recording.");
+    }
 
     const uploadErrors = await Promise.all(
-      payload.uploadSessions.map((session) => uploadCloudArtifactSession({
-        session,
+      files.map((file) => uploadCloudArtifactSession({
+        session: sessions.get(file.key)!,
         authToken,
-        recordingBlob,
-        jsonBlob,
-        recordingChecksum,
-        archiveChecksum
+        blob: file.blob,
+        checksum: file.checksum
       }))
     );
     const uploadError = uploadErrors.find((error): error is string => typeof error === "string");
@@ -467,16 +511,12 @@ async function tryWriteArtifactsToCloud(
 }
 
 async function uploadCloudArtifactSession(input: {
-  session: CloudUploadStartPayload["uploadSessions"][number];
+  session: CloudUploadSession;
   authToken: string;
-  recordingBlob: Blob;
-  jsonBlob: Blob;
-  recordingChecksum: string;
-  archiveChecksum: string;
+  blob: Blob;
+  checksum: string;
 }): Promise<string | null> {
-  const { session, authToken, recordingBlob, jsonBlob, recordingChecksum, archiveChecksum } = input;
-  const blob = session.key === "recording" ? recordingBlob : jsonBlob;
-  const checksum = session.key === "recording" ? recordingChecksum : archiveChecksum;
+  const { session, authToken, blob, checksum } = input;
 
   try {
     const putResponse = await fetchCloud(
@@ -838,11 +878,8 @@ function isMostlyBlackFrame(context: CanvasRenderingContext2D): boolean {
   return brightPixels / Math.max(1, pixelCount / 4) < 0.015;
 }
 
-async function tryWriteArtifactsToCompanion(
-  archive: SessionArchive,
-  recordingBlob: Blob,
-  jsonBlob: Blob
-): Promise<CompanionWriteResult> {
+async function tryWriteArtifactsToCompanion(recording: PendingCloudRetry): Promise<CompanionWriteResult> {
+  const { sessionId, recordingBlob, jsonBlob, voiceBlob } = recording;
   try {
     const healthResponse = await fetchWithTimeout(
       "Companion health check",
@@ -857,9 +894,12 @@ async function tryWriteArtifactsToCompanion(
 
     const companionHealth = await readCompanionHealth(healthResponse);
 
+    // Desktop apps from before the voice refuse this file. Asked first, that leaves nothing behind in
+    // the app, and all the files are downloaded together instead of losing the voice.
+    if (voiceBlob) await uploadArtifactToCompanion(sessionId, voiceFileName, voiceBlob, voiceMimeType);
     await Promise.all([
-      uploadArtifactToCompanion(archive.sessionId, "recording.webm", recordingBlob, "video/webm"),
-      uploadArtifactToCompanion(archive.sessionId, "session.archive.json", jsonBlob, "application/json")
+      uploadArtifactToCompanion(sessionId, "recording.webm", recordingBlob, "video/webm"),
+      uploadArtifactToCompanion(sessionId, "session.archive.json", jsonBlob, "application/json")
     ]);
 
     return {
@@ -886,7 +926,7 @@ async function readCompanionHealth(response: Response): Promise<{ outputDir: str
 
 async function uploadArtifactToCompanion(
   sessionId: string,
-  artifactName: "recording.webm" | "session.archive.json",
+  artifactName: "recording.webm" | "session.archive.json" | typeof voiceFileName,
   blob: Blob,
   contentType: string
 ): Promise<void> {
@@ -985,8 +1025,12 @@ async function performStartRecorder(input: StartRecorderInput): Promise<void> {
     ...(streamId ? { streamId } : {})
   });
   let audioContext: AudioContext | null = null;
+  const voice = new VoiceSession(sessionId, voiceMonitor);
 
   try {
+    let voiceError: string | null = null;
+    // Ready before the video starts, so both start in the same moment.
+    if (input.voice) voiceError = await voice.prepare(input.voice);
     audioContext = playCapturedAudio ? keepCapturedAudioAudible(stream) : null;
     const mimeType = preferredMimeType();
     const chunks: Blob[] = [];
@@ -1038,6 +1082,8 @@ async function performStartRecorder(input: StartRecorderInput): Promise<void> {
     });
 
     recorder.start(1000);
+    const durationClock = new RecordingDurationClock();
+    voice.begin(() => durationClock.elapsedMs());
     activeRecorderState = {
       sessionId,
       stream,
@@ -1045,10 +1091,13 @@ async function performStartRecorder(input: StartRecorderInput): Promise<void> {
       chunks,
       stopPromise,
       audioContext,
-      durationClock: new RecordingDurationClock(),
-      byteBudget
+      durationClock,
+      byteBudget,
+      voice,
+      voiceError
     };
   } catch (error: unknown) {
+    voice.discard();
     stream.getTracks().forEach((track) => track.stop());
     void audioContext?.close().catch(() => undefined);
     throw error;
@@ -1056,13 +1105,19 @@ async function performStartRecorder(input: StartRecorderInput): Promise<void> {
 }
 
 function startedRecordingResponse(): OffscreenResponse {
+  const response: OffscreenResponse = { ok: true };
   const displaySurface = activeRecorderState?.stream.getVideoTracks()[0]?.getSettings().displaySurface;
   // Tab capture reports no surface; only a desktop picker choice has one.
-  if (!displaySurface) {
-    return { ok: true };
-  }
+  if (displaySurface) response.displaySurface = displaySurface;
+  if (activeRecorderState?.voiceError) response.voiceError = activeRecorderState.voiceError;
+  return response;
+}
 
-  return { ok: true, displaySurface };
+function requireActiveRecorder(sessionId: string): ActiveRecorderState {
+  if (activeRecorderState?.sessionId !== sessionId) {
+    throw new Error("No matching offscreen recording session is active.");
+  }
+  return activeRecorderState;
 }
 
 function stopRecorder(sessionId: string): Promise<Blob> {
@@ -1124,9 +1179,11 @@ async function performStopRecorder(
     if (recorderState.recorder.state !== "inactive") {
       recorderState.recorder.stop();
     }
+    const voiceResult = recorderState.voice.stop();
 
     const blob = await recorderState.stopPromise;
-    completedRecording = { sessionId, blob, durationMs };
+    const { take: voice, problem: voiceError } = await voiceResult;
+    completedRecording = { sessionId, blob, durationMs, voice, voiceError };
     return blob;
   } finally {
     recorderState.stream.getTracks().forEach((track) => track.stop());
@@ -1135,30 +1192,24 @@ async function performStopRecorder(
 }
 
 async function pauseRecorder(sessionId: string): Promise<void> {
-  const recorderState = activeRecorderState;
-
-  if (!recorderState || recorderState.sessionId !== sessionId) {
-    throw new Error("No matching offscreen recording session is active.");
-  }
+  const recorderState = requireActiveRecorder(sessionId);
 
   if (recorderState.recorder.state === "recording") {
     recorderState.recorder.pause();
     recorderState.durationClock.pause();
+    recorderState.voice.pause();
   }
 
   await recorderState.audioContext?.suspend().catch(() => undefined);
 }
 
 async function resumeRecorder(sessionId: string): Promise<void> {
-  const recorderState = activeRecorderState;
-
-  if (!recorderState || recorderState.sessionId !== sessionId) {
-    throw new Error("No matching offscreen recording session is active.");
-  }
+  const recorderState = requireActiveRecorder(sessionId);
 
   if (recorderState.recorder.state === "paused") {
     recorderState.recorder.resume();
     recorderState.durationClock.resume();
+    recorderState.voice.resume();
   }
 
   await recorderState.audioContext?.resume().catch(() => undefined);
@@ -1407,9 +1458,13 @@ async function retainPendingRecording(recording: PendingCloudRetry): Promise<voi
 }
 
 async function saveArtifactsLocally(recording: PendingCloudRetry): Promise<void> {
-  // Sequential prompts avoid competing Save As dialogs. Retain both blobs on cancellation.
+  // Sequential prompts avoid competing Save As dialogs. Retain every blob on cancellation.
   await downloadBlob(recording.recordingBlob, artifactPath(recording.archive, "recording.webm"), "video/webm");
   await downloadBlob(recording.jsonBlob, artifactPath(recording.archive, "session.archive.json"), "application/json");
+  if (!recording.voiceBlob) return;
+
+  const voicePath = artifactPath(recording.archive, "recording.webm").replace(/[^/]+$/, voiceFileName);
+  await downloadBlob(recording.voiceBlob, voicePath, voiceMimeType);
 }
 
 async function downloadBlob(blob: Blob, filename: string, mimeType: string): Promise<void> {

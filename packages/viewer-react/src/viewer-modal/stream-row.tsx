@@ -8,6 +8,7 @@ import {
   Globe,
   Keyboard,
   Layers,
+  Mic,
   MousePointerClick,
   ArrowLeftRight,
   SquareTerminal,
@@ -165,6 +166,38 @@ export const StreamRow = memo(function StreamRow(props: StreamRowProps): React.J
         </details>
       ) : null}
     </div>
+  );
+});
+
+/** Something said aloud: words that wrap, with no details to open and nothing to merge. */
+export const SaidRow = memo(function SaidRow(props: {
+  row: ViewerModalRow;
+  language: string | null;
+  /** Between an action and something it caused. */
+  nested: boolean;
+  active: boolean;
+  tabbable: boolean;
+  onItemClick: ViewerModalProps["onItemClick"];
+}): React.JSX.Element {
+  const { row } = props;
+  return (
+    <button
+      type="button"
+      className="jl-vm-row jl-vm-row-said"
+      tabIndex={props.tabbable ? 0 : -1}
+      data-kind={row.section}
+      data-item-id={row.id}
+      data-group-id={row.id}
+      data-nested={props.nested ? "true" : "false"}
+      data-active={props.active ? "true" : "false"}
+      aria-current={props.active ? "true" : undefined}
+      onClick={(event) => props.onItemClick(row, event)}
+    >
+      <span className="jl-vm-row-time jl-vm-num">{formatRowTime(row.offsetMs)}</span>
+      <span className="jl-vm-row-icon"><Mic aria-hidden size={15} strokeWidth={1.9} /></span>
+      {/* The quotation marks are the ones of the language spoken. */}
+      <q className="jl-vm-row-said-text" lang={props.language ?? undefined}>{row.label}</q>
+    </button>
   );
 });
 

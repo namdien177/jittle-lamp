@@ -48,11 +48,13 @@ export function buildReviewedZipBlob(args: {
   archive: SessionArchive;
   mergeGroups: ActionMergeGroup[];
   recordingBytes: Uint8Array;
+  voiceBytes: Uint8Array | null;
 }): Blob {
   const zipBytes = buildReviewedSessionZip({
     archive: args.archive,
     mergeGroups: args.mergeGroups,
-    recordingBytes: args.recordingBytes
+    recordingBytes: args.recordingBytes,
+    voiceBytes: args.voiceBytes
   });
 
   return new Blob([zipBytes as Uint8Array<ArrayBuffer>], { type: "application/zip" });

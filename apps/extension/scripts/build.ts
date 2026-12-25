@@ -1,6 +1,8 @@
 import { extensionManifest } from "./manifest";
 
-const outdir = new URL("../dist/", import.meta.url);
+// The browser tests build copies of their own.
+const requestedOutdir = process.env.EXTENSION_OUT_DIR?.trim();
+const outdir = requestedOutdir ? Bun.pathToFileURL(`${requestedOutdir.replace(/\/+$/, "")}/`) : new URL("../dist/", import.meta.url);
 const apiOrigin = (process.env.JITTLE_LAMP_API_ORIGIN?.trim() || "https://jl-api.monthlyparty.com").replace(/\/+$/, "");
 const webOrigin = (process.env.JITTLE_LAMP_WEB_ORIGIN?.trim() || "https://jittlelamp.dev").replace(/\/+$/, "");
 
@@ -10,7 +12,9 @@ const result = await Bun.build({
     new URL("../src/content.ts", import.meta.url).pathname,
     new URL("../src/network-probe.ts", import.meta.url).pathname,
     new URL("../src/offscreen.ts", import.meta.url).pathname,
-    new URL("../src/popup.ts", import.meta.url).pathname
+    new URL("../src/popup.ts", import.meta.url).pathname,
+    new URL("../src/voice-setup.ts", import.meta.url).pathname,
+    new URL("../src/voice-panel.ts", import.meta.url).pathname
   ],
   outdir: outdir.pathname,
   target: "browser",
@@ -36,19 +40,19 @@ await Bun.write(
   `${JSON.stringify(extensionManifest, null, 2)}\n`
 );
 
+const pageFiles = [
+  "popup.html",
+  "popup.css",
+  "offscreen.html",
+  "voice-page.css",
+  "voice-setup.html",
+  "voice-setup.css",
+  "voice-panel.html",
+  "voice-panel.css"
+];
+
 await Promise.all([
-  Bun.write(
-    new URL("popup.html", outdir),
-    Bun.file(new URL("../src/popup.html", import.meta.url))
-  ),
-  Bun.write(
-    new URL("popup.css", outdir),
-    Bun.file(new URL("../src/popup.css", import.meta.url))
-  ),
-  Bun.write(
-    new URL("offscreen.html", outdir),
-    Bun.file(new URL("../src/offscreen.html", import.meta.url))
-  ),
+  ...pageFiles.map((name) => Bun.write(new URL(name, outdir), Bun.file(new URL(`../src/${name}`, import.meta.url)))),
   Bun.write(
     new URL("icon.png", outdir),
     Bun.file(new URL("../../../assets/jittle-lamp-extension-icon.png", import.meta.url))

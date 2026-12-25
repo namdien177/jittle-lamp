@@ -1,10 +1,14 @@
 import { z } from "zod/v4";
 
+import { archiveVoiceSchema } from "./voice";
+
 // Version 4 (ADR 0002 decision 8) adds `recorder.kind` and `step` annotations. Version 5 (roadmap
 // 2026-10-13 §5.4) adds the `integration` action payload for [Query]/[API] steps. Version 3 archives,
 // still written by released extensions, and v4 archives from earlier runners are upgraded in memory
 // on parse. Native desktop recordings (`desktop-recorder`, `recording.mp4`) are additive within v5:
-// no existing archive changes shape, so there is nothing to upgrade.
+// no existing archive changes shape, so there is nothing to upgrade. So is `voice`, in v3 too. Its
+// file is described there and not in `artifacts`, because released desktop apps refuse a whole
+// archive over an artifact kind they do not know, and ignore a field they do not know.
 export const sessionSchemaVersion = 5;
 export const runnerArchiveV4SchemaVersion = 4;
 export const extensionArchiveSchemaVersion = 3;
@@ -490,7 +494,8 @@ export const sessionArchiveV3Schema = z.object({
     network: z.array(archiveNetworkEntrySchema.omit({ tags: true })).default([])
   }),
   annotations: z.array(actionMergeGroupSchema).default([]),
-  notes: z.array(z.string()).default([])
+  notes: z.array(z.string()).default([]),
+  voice: archiveVoiceSchema.optional()
 });
 
 export const sessionArchiveV5Schema = z.object({
@@ -514,16 +519,25 @@ export const sessionArchiveV5Schema = z.object({
     network: z.array(archiveNetworkEntrySchema).default([])
   }),
   annotations: z.array(archiveAnnotationSchema).default([]),
-  notes: z.array(z.string()).default([])
+  notes: z.array(z.string()).default([]),
+  voice: archiveVoiceSchema.optional()
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// The video and the events are worth reading without the voice, so a voice nobody can read is left out.
+function withoutUnreadableVoice(raw: Record<string, unknown>): Record<string, unknown> {
+  if (raw.voice === undefined || archiveVoiceSchema.safeParse(raw.voice).success) return raw;
+  const { voice: _unreadable, ...rest } = raw;
+  return rest;
+}
+
 // Lift a raw v3 or v4 archive to the v5 shape. Anything else passes through for v5 validation.
-export function upgradeSessionArchiveInput(raw: unknown): unknown {
-  if (!isRecord(raw)) return raw;
+export function upgradeSessionArchiveInput(input: unknown): unknown {
+  if (!isRecord(input)) return input;
+  const raw = withoutUnreadableVoice(input);
   if (raw.schemaVersion === extensionArchiveSchemaVersion) {
     const recorder =
       isRecord(raw.recorder) && !("kind" in raw.recorder) ? { kind: "browser-extension", ...raw.recorder } : raw.recorder;
@@ -749,7 +763,7 @@ export function renameSessionDraft(
 
 export function generateArchiveEntryId(
   sessionId: string,
-  section: "actions" | "console" | "network",
+  section: "actions" | "console" | "network" | "voice",
   index: number
 ): string {
   return `${sessionId}:${section}:${String(index).padStart(6, "0")}`;

@@ -1,7 +1,9 @@
 import type { ArchiveConsoleEntry, ArchiveNetworkEntry, SessionArchive } from "./session";
+import { maskVoice } from "./voice";
 
 // Bump when the rules below change, so archives compacted by older rules are compacted again
-// (the backend re-runs them lazily when an evidence is opened).
+// (the backend re-runs them lazily when an evidence is opened). Masking what is said did not need
+// that: no archive stored before it has a voice.
 export const archiveCompactionVersion = 1;
 
 type NetworkPayload = ArchiveNetworkEntry["payload"];
@@ -421,6 +423,7 @@ export function compactSessionArchive(archive: SessionArchive): SessionArchive {
       network,
       console: consoleResult.entries
     },
-    notes
+    notes,
+    ...(archive.voice ? { voice: maskVoice(archive.voice) } : {})
   };
 }

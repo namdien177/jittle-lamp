@@ -1,4 +1,4 @@
-import { zipSync } from "fflate";
+import { zipSync, type Zippable } from "fflate";
 
 import {
   findRecordingArtifact,
@@ -6,6 +6,7 @@ import {
   replaceMergeGroups,
   sessionArchiveFileName,
   sessionArchiveSchema,
+  voiceFileName,
   type ActionMergeGroup,
   type SessionArchive,
   type SessionExporter
@@ -29,6 +30,8 @@ export type ReviewedSessionZipInput = {
   archive: SessionArchive;
   mergeGroups: ActionMergeGroup[];
   recordingBytes: Uint8Array;
+  /** Null for a recording without a voice. */
+  voiceBytes?: Uint8Array | null;
   now?: Date;
 };
 
@@ -47,10 +50,12 @@ export class WebReviewedSessionZipExporter implements SessionExporter<ReviewedSe
           }
     ));
 
-    return zipSync({
+    const files: Zippable = {
       [sessionArchiveFileName]: new TextEncoder().encode(`${JSON.stringify(archive)}\n`),
       [findRecordingArtifact(archive)?.kind ?? recordingFileName]: [input.recordingBytes, { level: 0 }]
-    });
+    };
+    if (input.voiceBytes) files[voiceFileName] = [input.voiceBytes, { level: 0 }];
+    return zipSync(files);
   }
 }
 

@@ -7,7 +7,7 @@ import { RowContextMenu } from "./context-menu";
 import { commentMoment } from "./format";
 import { injectStyles } from "./inject-styles";
 import { MergeActionsDialog } from "./merge-dialog";
-import { ViewerPanel } from "./panel";
+import { ViewerPanel, panelTabs } from "./panel";
 import { ShortcutSheet } from "./shortcut-sheet";
 import { useShortcuts, useShortcutsPreference } from "./shortcuts";
 import type { TimelineComment } from "./timeline";
@@ -121,6 +121,9 @@ export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
           comments={props.comments !== undefined}
           neighbours={neighbours !== undefined}
           skipGaps={(props.gapMarkersMs?.length ?? 0) > 0}
+          voice={Boolean(props.loadVoice)}
+          subtitles={(props.voice?.lines.length ?? 0) > 0}
+          tabCount={panelTabs(props).length}
           onEnabledChange={setShortcutsOn}
           onClose={() => setSheetOpen(false)}
         />
@@ -145,6 +148,7 @@ export function ViewerModal(props: ViewerModalProps): React.JSX.Element | null {
 
 export { buildCurl, getResponseBodyString } from "./curl";
 export { buildViewerStepChips } from "./step-chips";
+export type { LoadVoice } from "./voice-track";
 export type {
   RowClickModifiers,
   ViewerContextMenuState,

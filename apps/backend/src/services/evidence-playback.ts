@@ -1,8 +1,9 @@
+import { isVoiceArtifact } from "@jittle-lamp/shared";
 import { and, desc, eq, isNull } from "drizzle-orm";
 
 import { evidenceArtifacts, evidences } from "../db/schema";
 import type { ArchiveCompactor } from "./archive-compaction";
-import { canSignReadUrls } from "./artifact-storage";
+import { type ArtifactStorage, canSignReadUrls } from "./artifact-storage";
 import type { StorageRegistry } from "./storage-registry";
 import type { BackendDb } from "./user-provisioning";
 
@@ -154,8 +155,38 @@ const summarizePlayableEvidence = (
 	};
 };
 
+const createReadLink = async (
+	artifact: PlayableArtifact,
+	storage: ArtifactStorage,
+) => {
+	const signed = await storage.createReadUrl({
+		key: artifact.s3Key,
+		responseContentType: artifact.mimeType,
+	});
+	return {
+		artifactId: artifact.id,
+		url: signed.url,
+		expiresAt: signed.expiresAt,
+		renewAfterMs: Math.max(30_000, signed.ttlSeconds * 1000 * 0.7),
+	};
+};
+
+/** The link to what was said, or null when there is nothing to hear. */
+const createVoiceLink = async (
+	voice: PlayableArtifact | undefined,
+	storageRegistry: StorageRegistry,
+) => {
+	// Recorded without a voice, or it is still uploading.
+	if (!voice) return null;
+	// The recording can be watched without its voice, so losing the voice must not take it away.
+	const storage = await storageRegistry.forArtifact(voice).catch(() => null);
+	if (!storage || !canSignReadUrls(storage)) return null;
+	return createReadLink(voice, storage).catch(() => null);
+};
+
 /**
- * Signs short-lived read links for the evidence's best playable recording and its archive.
+ * Signs short-lived read links for the evidence's best playable recording, its archive and, when
+ * someone spoke, their voice.
  * `tags` is what the caller may show: organisation members see the evidence's tags,
  * public share-link viewers see none.
  */
@@ -196,20 +227,18 @@ export const createEvidencePlayback = async (args: {
 		};
 	}
 	const readUrls = await Promise.all(
-		[video, archive].map(async (artifact, index) => {
-			const storage = storages[index] ?? args.storageRegistry.defaultStorage;
-			const signed = await storage.createReadUrl({
-				key: artifact.s3Key,
-				responseContentType: artifact.mimeType,
-			});
-			return {
-				artifactId: artifact.id,
-				url: signed.url,
-				expiresAt: signed.expiresAt,
-				renewAfterMs: Math.max(30_000, signed.ttlSeconds * 1000 * 0.7),
-			};
-		}),
+		[video, archive].map((artifact, index) =>
+			createReadLink(
+				artifact,
+				storages[index] ?? args.storageRegistry.defaultStorage,
+			),
+		),
 	);
+	const voiceLink = await createVoiceLink(
+		ready.find(isVoiceArtifact),
+		args.storageRegistry,
+	);
+	if (voiceLink) readUrls.push(voiceLink);
 	// Older archives get smaller in the background; this open still reads the
 	// current object.
 	args.archiveCompactor?.schedule(archive);
@@ -220,6 +249,6 @@ export const createEvidencePlayback = async (args: {
 			artifacts: args.evidence.artifacts.map(removeStorageColumns),
 			readUrls,
 		},
-		artifactIds: [video.id, archive.id],
+		artifactIds: readUrls.map((readUrl) => readUrl.artifactId),
 	};
 };

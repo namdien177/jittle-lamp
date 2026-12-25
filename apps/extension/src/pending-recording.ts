@@ -5,6 +5,9 @@ export type PendingRecording = {
   archive: SessionArchive;
   recordingBlob: Blob;
   jsonBlob: Blob;
+  /** Left out for a recording without a voice, and in records from before there were voices. */
+  voiceBlob?: Blob;
+  voiceError?: string;
   evidenceId?: string;
 };
 
@@ -47,6 +50,8 @@ export async function readPendingRecording(sessionId: string): Promise<PendingRe
     throw new Error("The saved recording could not be read.");
   }
   return { sessionId, archive, recordingBlob: value.recordingBlob, jsonBlob: value.jsonBlob,
+    ...(value.voiceBlob instanceof Blob ? { voiceBlob: value.voiceBlob } : {}),
+    ...(typeof value.voiceError === "string" ? { voiceError: value.voiceError } : {}),
     ...(typeof value.evidenceId === "string" ? { evidenceId: value.evidenceId } : {}) };
 }
 

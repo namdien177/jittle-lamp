@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { createHmac } from "node:crypto";
+import { voiceArtifactMimeType } from "@jittle-lamp/shared";
 import { and, eq } from "drizzle-orm";
 
 import {
@@ -654,12 +655,15 @@ describe("Slack evidence previews", () => {
 			bytes: 42,
 			checksum: "checksum",
 		});
-		await fixture.db
-			.insert(evidenceArtifacts)
-			.values([
-				artifact("mp4", "recording"),
-				artifact("archive", "network-log"),
-			]);
+		await fixture.db.insert(evidenceArtifacts).values([
+			artifact("mp4", "recording"),
+			artifact("archive", "network-log"),
+			{
+				...artifact("voice", "network-log"),
+				kind: "attachment",
+				mimeType: voiceArtifactMimeType,
+			},
+		]);
 
 		// The card only declares the player; nobody gets a player link from the channel.
 		const card = unfurledEntities(
@@ -692,6 +696,7 @@ describe("Slack evidence previews", () => {
 		expect(played.body.readUrls.map((readUrl) => readUrl.url)).toEqual([
 			"https://storage.test/private/mp4",
 			"https://storage.test/private/archive",
+			"https://storage.test/private/voice",
 		]);
 		expect((await play(`${token}x`)).status).toBe(401);
 

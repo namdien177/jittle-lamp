@@ -1,3 +1,7 @@
+import {
+	maxVoiceUploadBytes,
+	voiceArtifactMimeType,
+} from "@jittle-lamp/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
 	CallToolResult,
@@ -48,6 +52,11 @@ const updateAnnotations: ToolAnnotations = {
 	idempotentHint: true,
 	openWorldHint: false,
 };
+
+const hasOneOfEachFile = (keys: readonly string[]): boolean =>
+	keys.includes("recording") &&
+	keys.includes("archive") &&
+	new Set(keys).size === keys.length;
 
 const artifactKind = z.enum([
 	"recording",
@@ -192,7 +201,7 @@ export function registerJittleLampTools(
 		"get_evidence_debug",
 		{
 			description:
-				"Start here to understand a recording. Returns its problems with times, steps, notes, what it does not contain (gaps), comments, tags, and optional artifact read URLs. access.canAnnotate says whether this token can place markers, notes and labels.",
+				"Start here to understand a recording. Returns its problems with times, steps, notes, what was said while recording (voice), what it does not contain (gaps), comments, tags, and optional artifact read URLs. access.canAnnotate says whether this token can place markers, notes and labels.",
 			inputSchema: z.strictObject({
 				evidenceId,
 				orgId,
@@ -207,7 +216,7 @@ export function registerJittleLampTools(
 		"find_evidence_events",
 		{
 			description:
-				"Find recorded actions, requests, and console output in time order. Combine filters: problems only, one section, one step, text in URLs, headers or bodies, or a stretch of the recording. Returns short rows; open one with get_evidence_event. Follow nextOffset for more.",
+				"Find recorded actions, requests, console output, and spoken words in time order. Combine filters: problems only, one section, one step, text in URLs, headers or bodies, or a stretch of the recording. Returns short rows; open one with get_evidence_event. Follow nextOffset for more.",
 			inputSchema: z.strictObject({
 				evidenceId,
 				orgId,
@@ -215,14 +224,17 @@ export function registerJittleLampTools(
 					.boolean()
 					.optional()
 					.describe("Only failed requests, page errors and console errors."),
-				section: z.enum(["actions", "network", "console"]).optional(),
+				section: z
+					.enum(["actions", "network", "console", "voice"])
+					.optional()
+					.describe("voice lists what people said while recording."),
 				stepId: z.string().min(1).max(200).optional(),
 				q: z
 					.string()
 					.max(500)
 					.optional()
 					.describe(
-						"Text in labels, URLs, headers, and request and response bodies.",
+						"Text in labels, spoken words, URLs, headers, and request and response bodies.",
 					),
 				fromMs: z.number().optional(),
 				toMs: z.number().optional(),
@@ -333,7 +345,7 @@ export function registerJittleLampTools(
 		"create_evidence_comment",
 		{
 			description:
-				"Place a marker or a note on evidence as the token owner. Open the text with a time, such as \"0:26 Save returns 500\", to pin a marker on the timeline; leave the time out for a note about the whole recording. Requires evidence comment permission. Read the existing comments first: comments cannot be edited or deleted, and repeating this tool posts another one.",
+				'Place a marker or a note on evidence as the token owner. Open the text with a time, such as "0:26 Save returns 500", to pin a marker on the timeline; leave the time out for a note about the whole recording. Requires evidence comment permission. Read the existing comments first: comments cannot be edited or deleted, and repeating this tool posts another one.',
 			inputSchema: z.strictObject({
 				evidenceId,
 				orgId,
@@ -419,7 +431,7 @@ export function registerJittleLampTools(
 		"start_manual_upload",
 		{
 			description:
-				"Create evidence in the active organisation from a recording and session archive. Returns two authenticated backend PUT URLs valid for 5 minutes. Upload each file's exact bytes to its URL with the configured AI Bearer token and returned Content-Type, then call complete_upload for each. Recording limit is 60 MB. Keep the active organisation unchanged through completion.",
+				"Create evidence in the active organisation from a recording, its session archive and, optionally, a voice file. Returns one authenticated backend PUT URL per file, valid for 5 minutes. Upload each file's exact bytes to its URL with the configured AI Bearer token and returned Content-Type, then call complete_upload for each. Recording limit is 60 MB, voice limit 10 MB. The archive's voice field says where the voice starts and what was said. Keep the active organisation unchanged through completion.",
 			inputSchema: z.strictObject({
 				...uploadFields,
 				sessionId: z.string().min(1).max(200),
@@ -441,13 +453,20 @@ export function registerJittleLampTools(
 								kind: z.literal("network-log"),
 								...artifactFields,
 							}),
+							z.strictObject({
+								key: z.literal("voice"),
+								kind: z.literal("attachment"),
+								...artifactFields,
+								mimeType: z.literal(voiceArtifactMimeType),
+								bytes: z.number().int().min(0).max(maxVoiceUploadBytes),
+							}),
 						]),
 					)
-					.length(2)
+					.min(2)
+					.max(3)
 					.refine(
-						(artifacts) =>
-							new Set(artifacts.map((artifact) => artifact.key)).size === 2,
-						"Include one recording and one archive.",
+						(artifacts) => hasOneOfEachFile(artifacts.map(({ key }) => key)),
+						"Include one recording and one archive, and at most one voice.",
 					),
 			}),
 			annotations: createAnnotations,

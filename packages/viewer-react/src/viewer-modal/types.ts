@@ -1,10 +1,12 @@
 import type * as React from "react";
 
 import type { ReviewProblem, TimelineLaneMark, TimelineLaneSeverity } from "@jittle-lamp/viewer-core";
-import type { ArchiveRecorder, ArchiveStepMode, NetworkSubtype, TimelineItem, TimelineSection } from "@jittle-lamp/shared";
+import type { ArchiveRecorder, ArchiveStepMode, ArchiveVoice, NetworkSubtype, TimelineItem, TimelineSection } from "@jittle-lamp/shared";
+
+import type { LoadVoice } from "./voice-track";
 
 /** The panel beside the video. Activity is the whole story; the others are one part of it each. */
-export type ViewerTab = "activity" | "network" | "console" | "comments" | "info";
+export type ViewerTab = "activity" | "transcript" | "network" | "console" | "comments" | "info";
 
 export type ViewerModalRow = {
   id: string;
@@ -117,6 +119,11 @@ export type ViewerModalProps = {
   startAtSeconds?: number | null;
   // Video offsets (ms) of the steps; enables Skip gaps in the player. See viewer-core deriveGapMarkers.
   gapMarkersMs?: readonly number[];
+  /** What someone said while recording: its words, its loudness and where it starts. */
+  voice?: ArchiveVoice | null;
+  /** Reads the voice file; it is asked for once someone wants to hear it. Keep it stable. */
+  loadVoice?: LoadVoice | null;
+  onDownloadSubtitles?: () => void;
   onVideoTimeUpdate: () => void;
   onVideoReady?: () => void;
   onVideoError?: () => void;

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice setup - Jittle Lamp</title>
+    <link rel="stylesheet" href="./voice-page.css" />
+    <link rel="stylesheet" href="./voice-setup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Record your voice</h1>
+        <ul class="promises">
+          <li>Your voice is saved next to the video, so people can watch with or without it.</li>
+          <li>Your speech is turned into text on this computer.</li>
+          <li>Both are uploaded with the recording.</li>
+        </ul>
+      </header>
+
+      <ol class="steps">
+        <li class="step" data-role="microphone-step">
+          <span class="step-mark" aria-hidden="true"><span>1</span></span>
+          <div class="step-body">
+            <h2>Allow the microphone</h2>
+            <p class="note" data-role="microphone-note" role="status"></p>
+            <button type="button" data-role="allow" data-primary="true" hidden></button>
+            <button type="button" data-role="open-settings" hidden>Open Chrome's settings</button>
+            <div class="microphone" data-role="microphone" hidden>
+              <select data-role="microphones" aria-label="Microphone"></select>
+              <div class="hearing">
+                <div data-role="level" data-wide="true"></div>
+              </div>
+            </div>
+          </div>
+        </li>
+
+        <li class="step" data-role="language-step">
+          <span class="step-mark" aria-hidden="true"><span>2</span></span>
+          <div class="step-body">
+            <h2 id="language-title">Choose the language you speak</h2>
+            <select data-role="languages" aria-labelledby="language-title" aria-describedby="language-note"></select>
+            <p class="note" id="language-note" data-role="language-note" role="status"></p>
+            <div class="progress" data-role="progress" role="progressbar" aria-label="Downloading the language" hidden><span></span></div>
+            <button type="button" data-role="download" data-primary="true" hidden></button>
+          </div>
+        </li>
+
+        <li class="step" data-role="try-step">
+          <span class="step-mark" aria-hidden="true"><span>3</span></span>
+          <div class="step-body">
+            <h2>Try it</h2>
+            <div class="stage" data-role="stage">
+              <p class="invitation" data-role="invitation"></p>
+              <p class="words" role="log" aria-label="What you said"><span data-role="said"></span> <span class="interim" data-role="interim" aria-hidden="true"></span></p>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </main>
+
+    <footer>
+      <p class="note" data-role="done-note" role="status"></p>
+      <button type="button" data-role="done" data-primary="true" disabled>Done</button>
+    </footer>
+    <script type="module" src="./voice-setup.js"></script>
+  </body>
+</html>

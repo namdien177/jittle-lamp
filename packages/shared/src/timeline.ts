@@ -1,7 +1,9 @@
 import { stepTag, type ActionMergeGroup, type IntegrationEvent, type NetworkSubtype, type SessionArchive, type StepAnnotation, type TabContext } from "./session";
 
-export type TimelineKind = "lifecycle" | "interaction" | "network" | "console" | "error" | "integration";
-export type TimelineSection = "actions" | "console" | "network";
+export type TimelineKind = "lifecycle" | "interaction" | "network" | "console" | "error" | "integration" | "voice";
+export type TimelineSection = "actions" | "console" | "network" | "voice";
+
+export type VoicePayload = { kind: "voice"; text: string; durationMs: number };
 
 export type TimelineItem = {
   id: string;
@@ -18,7 +20,8 @@ export type TimelineItem = {
   payload:
     | SessionArchive["sections"]["actions"][number]["payload"]
     | SessionArchive["sections"]["console"][number]["payload"]
-    | SessionArchive["sections"]["network"][number]["payload"];
+    | SessionArchive["sections"]["network"][number]["payload"]
+    | VoicePayload;
 };
 
 export type VisibleActionRow = {
@@ -44,8 +47,49 @@ export function deriveAnchorMs(archive: SessionArchive): number {
   return earliest === Infinity ? 0 : earliest;
 }
 
-export function buildTimeline(archive: SessionArchive): TimelineItem[] {
+type Pause = { startMs: number; endMs: number };
+
+/**
+ * When the browser extension did not record, on the clock on the wall. Its video leaves these
+ * stretches out. The test runner also writes "paused", for a person who takes over, but its video
+ * goes on.
+ */
+function findPauses(archive: SessionArchive): Pause[] {
+  if (archive.recorder.kind !== "browser-extension") return [];
+  const pauses: Pause[] = [];
+  let pausedAtMs: number | null = null;
+  for (const { at, payload } of archive.sections.actions) {
+    if (payload.kind !== "lifecycle") continue;
+    if (payload.phase === "paused") {
+      pausedAtMs ??= Date.parse(at);
+      continue;
+    }
+    if (pausedAtMs !== null) pauses.push({ startMs: pausedAtMs, endMs: Date.parse(at) });
+    pausedAtMs = null;
+  }
+  return pauses;
+}
+
+/** Turns a time on the wall into a place on the video, and back. */
+function createVideoClock(archive: SessionArchive) {
   const anchorMs = deriveAnchorMs(archive);
+  const pauses = findPauses(archive);
+  return {
+    offsetOf(at: string): number {
+      const atMs = Date.parse(at);
+      const pausedMs = pauses.reduce((sum, pause) => sum + Math.max(0, Math.min(atMs, pause.endMs) - pause.startMs), 0);
+      return atMs - anchorMs - pausedMs;
+    },
+    timeAt(offsetMs: number): string {
+      let atMs = anchorMs + offsetMs;
+      for (const pause of pauses) if (pause.startMs < atMs) atMs += pause.endMs - pause.startMs;
+      return new Date(atMs).toISOString();
+    }
+  };
+}
+
+export function buildTimeline(archive: SessionArchive): TimelineItem[] {
+  const clock = createVideoClock(archive);
   const tabLabels = buildArchiveTabLabels(archive);
   const shouldShowTabLabels = tabLabels.size > 1;
 
@@ -56,7 +100,7 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
 
       return {
         id: entry.id,
-        offsetMs: new Date(entry.at).getTime() - anchorMs,
+        offsetMs: clock.offsetOf(entry.at),
         seq: entry.seq,
         at: entry.at,
         kind: entry.payload.kind,
@@ -73,7 +117,7 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
 
       return {
         id: entry.id,
-        offsetMs: new Date(entry.at).getTime() - anchorMs,
+        offsetMs: clock.offsetOf(entry.at),
         seq: entry.seq,
         at: entry.at,
         kind: "console" as const,
@@ -90,7 +134,7 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
 
       return {
         id: entry.id,
-        offsetMs: new Date(entry.at).getTime() - anchorMs,
+        offsetMs: clock.offsetOf(entry.at),
         seq: entry.seq,
         at: entry.at,
         kind: "network" as const,
@@ -102,7 +146,18 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
         subtype: entry.subtype,
         payload: entry.payload
       };
-    })
+    }),
+    ...(archive.voice?.lines ?? []).map((line) => ({
+      id: line.id,
+      offsetMs: line.startMs,
+      // People say what they are about to do, so words come before an event of the same moment.
+      seq: -1,
+      at: clock.timeAt(line.startMs),
+      kind: "voice" as const,
+      section: "voice" as const,
+      label: line.text,
+      payload: { kind: "voice" as const, text: line.text, durationMs: line.endMs - line.startMs }
+    }))
   ];
 
   items.sort((a, b) => a.offsetMs - b.offsetMs || a.seq - b.seq);

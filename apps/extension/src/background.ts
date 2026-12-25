@@ -21,16 +21,22 @@ import {
   type ContentRuntimeMessage,
   type NetworkSubtype,
   type OffscreenRequest,
+  type OffscreenResponse,
   type PopupResponse,
   type PopupSessionSummary,
   type PopupState,
+  type PopupVoiceState,
   type SessionEvent,
-  type TabContext
+  type TabContext,
+  type VoiceSettings
 } from "@jittle-lamp/shared";
 
 import { createDraftStorageCheckpoint } from "./draft-storage";
 import { emptyRecordingMessage, getRecordingCapturePolicy } from "./recording-capture-policy";
 import { RecordingLifecycle } from "./recording-lifecycle";
+import { missingVoiceDetail } from "./voice-control";
+import { readMicrophonePermission, readPopupVoiceState, readVoiceSettings, saveVoiceSettings } from "./voice-settings";
+import { openTranscriptPanel, openVoiceSetup, waitForPageBesidePanel } from "./voice-windows";
 
 declare const __JITTLE_LAMP_WEB_ORIGIN__: string | undefined;
 declare const __JITTLE_LAMP_API_ORIGIN__: string | undefined;
@@ -315,6 +321,10 @@ chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
     return false;
   }
 
+  if (asksForTranscript(rawMessage)) {
+    openTranscriptPanel(sender);
+  }
+
   void handleIncomingMessage(rawMessage, sender)
     .then((response) => {
       if (response !== undefined) {
@@ -494,6 +504,29 @@ async function handleIncomingMessage(
             return buildPopupResponse(false, errorMessage(error));
           }
         });
+
+      case "jl/popup-turn-on-voice":
+        return handleVoiceRequest(turnOnVoice);
+
+      case "jl/popup-turn-off-voice":
+        return handleVoiceRequest(turnOffVoice);
+
+      case "jl/popup-save-voice-settings": {
+        const { settings } = popupRequest.data;
+        return handleVoiceRequest(() => applyVoiceSettings(settings));
+      }
+
+      case "jl/popup-save-opens-transcript": {
+        const { opensTranscript } = popupRequest.data;
+        return handleVoiceRequest(async () => saveVoiceSettings({ ...(await readVoiceSettings()), opensTranscript }));
+      }
+
+      case "jl/popup-open-voice-setup":
+        return handleVoiceRequest(openVoiceSetup);
+
+      case "jl/popup-open-transcript":
+        // Opened by the message listener already, while Chrome still knew about the click.
+        return buildPopupResponse(true);
     }
   }
 
@@ -546,6 +579,75 @@ async function handleRecordingOperation(
   }
 }
 
+async function handleVoiceRequest(task: () => Promise<void>): Promise<PopupResponse> {
+  try {
+    await task();
+    return await buildPopupResponse(true);
+  } catch (error: unknown) {
+    return buildPopupResponse(false, errorMessage(error));
+  }
+}
+
+async function turnOnVoice(): Promise<void> {
+  // Without permission nothing is saved: the setup turns the voice on once it is allowed.
+  if ((await readMicrophonePermission()) !== "granted") {
+    await openVoiceSetup();
+    return;
+  }
+
+  await applyVoiceSettings({ ...(await readVoiceSettings()), enabled: true });
+}
+
+async function turnOffVoice(): Promise<void> {
+  // The panel still offered its mute button while the recording was already being saved.
+  if ((await readDraft())?.phase === "processing") return;
+
+  if (!(await isRecordingInProgress())) {
+    await saveVoiceSettings({ ...(await readVoiceSettings()), enabled: false });
+    return;
+  }
+
+  // During a recording this is a mute, and only for this recording: somebody who mutes at the end of
+  // one would otherwise lose their voice in the next without noticing.
+  await changeRecordingVoice(async (sessionId) => {
+    await sendOffscreenMessage({ type: "jl/offscreen-mute-microphone", sessionId });
+  });
+}
+
+/** Saves the settings for the next recordings and uses them for the one in progress. */
+async function applyVoiceSettings(settings: VoiceSettings): Promise<void> {
+  await saveVoiceSettings(settings);
+  if (!(await isRecordingInProgress())) return;
+
+  const { language, microphoneId } = settings;
+  await changeRecordingVoice(async (sessionId) => {
+    const response = await sendOffscreenMessage({ type: "jl/offscreen-turn-on-microphone", sessionId, voice: { language, microphoneId } });
+    const problem = response.voiceError ?? response.error;
+    if (problem) throw new Error(problem);
+  });
+}
+
+/** False for a recording that is over; waiting for that one would wait for its whole upload. */
+async function isRecordingInProgress(): Promise<boolean> {
+  const phase = (await readDraft())?.phase;
+  return phase === "armed" || phase === "recording" || phase === "paused";
+}
+
+async function changeRecordingVoice(change: (sessionId: string) => Promise<void>): Promise<void> {
+  await queueDraftMutation(async () => {
+    const draft = await readDraft();
+    if (draft?.phase !== "recording" && draft?.phase !== "paused") return;
+    await change(draft.sessionId);
+  });
+}
+
+function asksForTranscript(rawMessage: unknown): boolean {
+  const request = popupRequestSchema.safeParse(rawMessage);
+  if (!request.success) return false;
+  if (request.data.type === "jl/popup-start-recording") return request.data.openTranscript ?? false;
+  return request.data.type === "jl/popup-open-transcript";
+}
+
 async function startRecordingSession(
   targetTabId?: number,
   targetPage?: RecordingPageOverride,
@@ -561,6 +663,13 @@ async function startRecordingSession(
     await clearDraft();
   } else if (existingDraft && isSessionBusy(existingDraft)) {
     throw new Error("A jittle-lamp session is already active.");
+  }
+
+  // A recording without the voice somebody wanted is a wasted one, so ask before it starts.
+  const voice = await readPopupVoiceState();
+  if (voice.enabled && voice.microphonePermission !== "granted") {
+    await openVoiceSetup();
+    throw new Error("Allow the microphone in the window that opened, or turn Voice off. Then start again.");
   }
 
   if (existingDraft && !isSessionBusy(existingDraft)) {
@@ -595,6 +704,7 @@ async function startRecordingSession(
       registerWebRequestFallbackListeners();
     }
 
+    await waitForPageBesidePanel(tab.id);
     await ensureRecordableTab(tab.id, "before tab capture", targetPage);
     const streamSelection = await getRecorderStreamSelection(tab.id, captureTarget, options.playTabAudio ?? false);
     await ensureRecordableTab(tab.id, "before debugger attach", targetPage);
@@ -608,7 +718,8 @@ async function startRecordingSession(
         captureTarget,
         captureAudio: streamSelection.captureAudio,
         playTabAudio: options.playTabAudio ?? false,
-        ...(streamSelection.streamId ? { streamId: streamSelection.streamId } : {})
+        ...(streamSelection.streamId ? { streamId: streamSelection.streamId } : {}),
+        ...(voice.enabled ? { voice: { language: voice.language, microphoneId: voice.microphoneId } } : {})
       })
     ]);
 
@@ -616,13 +727,8 @@ async function startRecordingSession(
       throw new Error(offscreenResponse.error ?? "Offscreen recorder failed to start.");
     }
 
-    await saveDraft(
-      transitionDraftPhase(
-        draft,
-        "recording",
-        startRecordingDetail(captureTarget, debuggerAttached, canUseWebRequestFallback, offscreenResponse.displaySurface)
-      )
-    );
+    const startDetail = startRecordingDetail(captureTarget, debuggerAttached, canUseWebRequestFallback, offscreenResponse.displaySurface);
+    await saveDraft(beginRecordingDraft(draft, startDetail, offscreenResponse.voiceError));
     scheduleMaxRecordingDurationAlarm(captureTarget);
   } catch (error: unknown) {
     webRequestFallbackTabIds.delete(tab.id);
@@ -638,6 +744,13 @@ async function startRecordingSession(
 
     throw error;
   }
+}
+
+function beginRecordingDraft(draft: CaptureSessionDraft, detail: string, voiceError: string | undefined): CaptureSessionDraft {
+  if (!voiceError) return transitionDraftPhase(draft, "recording", detail);
+
+  const voiceNote = `Started without the voice: ${voiceError}`;
+  return transitionDraftPhase({ ...draft, notes: [...draft.notes, voiceNote] }, "recording", `${voiceNote} ${detail}`);
 }
 
 async function hasNetworkCapturePermission(): Promise<boolean> {
@@ -849,11 +962,7 @@ async function stopRecordingSession(detail: string): Promise<void> {
       transitionDraftPhase(
         processingDraft,
         "ready",
-        offscreenResponse.destination === "cloud"
-          ? `Saved session directly to cloud${offscreenResponse.cloudUrl ? `: ${offscreenResponse.cloudUrl}` : "."}`
-          : offscreenResponse.destination === "companion"
-          ? `Saved session to the desktop companion folder at ${offscreenResponse.outputDir ?? "the configured output directory"}.`
-          : "Saved session with browser downloads because the desktop companion was unavailable."
+        savedDetail(offscreenResponse) + missingVoiceDetail(offscreenResponse.voiceError)
       )
     );
   } catch (error: unknown) {
@@ -878,6 +987,22 @@ async function stopRecordingSession(detail: string): Promise<void> {
       await closeOffscreenDocumentIfPresent();
     }
   }
+}
+
+function savedDetail(response: OffscreenResponse): string {
+  if (response.destination === "cloud" && response.cloudUrl) {
+    return `Saved session directly to cloud: ${response.cloudUrl}`;
+  }
+
+  if (response.destination === "cloud") {
+    return "Saved session directly to cloud.";
+  }
+
+  if (response.destination === "companion") {
+    return `Saved session to the desktop companion folder at ${response.outputDir ?? "the configured output directory"}.`;
+  }
+
+  return "Saved session with browser downloads because the desktop companion was unavailable.";
 }
 
 function getExtensionRecorderInfo(): ArchiveRecorderInfo {
@@ -1022,7 +1147,7 @@ async function saveFailedRecordingLocally(): Promise<void> {
     await ensureOffscreenDocument();
     const response = await sendOffscreenMessage({ type: "jl/offscreen-save-local", sessionId: draft.sessionId });
     if (!response.ok) throw new Error(response.error ?? "Local save failed.");
-    await saveDraft(transitionDraftPhase(draft, "ready", "Saved video and session archive to your machine."));
+    await saveDraft(transitionDraftPhase(draft, "ready", `Saved the recording to your machine.${missingVoiceDetail(response.voiceError)}`));
     await closeOffscreenDocumentIfPresent();
   } catch (error) {
     await saveDraft(transitionDraftPhase(draft, "failed", `Local save failed: ${errorMessage(error)} Retry saving locally or retry upload.`));
@@ -1065,7 +1190,7 @@ async function retryFailedCloudUpload(): Promise<void> {
     transitionDraftPhase(
       currentDraft,
       "ready",
-      `Saved session directly to cloud${offscreenResponse.cloudUrl ? `: ${offscreenResponse.cloudUrl}` : "."}`
+      savedDetail({ ...offscreenResponse, destination: "cloud" }) + missingVoiceDetail(offscreenResponse.voiceError)
     )
   );
   await closeOffscreenDocumentIfPresent();
@@ -3491,15 +3616,16 @@ function isPendingRecoveryState(value: unknown): value is PendingRecoveryState {
 }
 
 async function buildPopupResponse(ok: boolean, error?: string): Promise<PopupResponse> {
-  const [activeSession, companion, cloud] = await Promise.all([
+  const [activeSession, companion, cloud, voice] = await Promise.all([
     readDraft(),
     readCompanionState(),
-    readCloudAuthState()
+    readCloudAuthState(),
+    readPopupVoiceState()
   ]);
 
   return {
     ok,
-    state: toPopupState(activeSession, companion, cloud),
+    state: toPopupState(activeSession, companion, cloud, voice),
     error
   };
 }
@@ -3507,7 +3633,8 @@ async function buildPopupResponse(ok: boolean, error?: string): Promise<PopupRes
 function toPopupState(
   activeSession: CaptureSessionDraft | null,
   companion: CompanionState,
-  cloud: CloudAuthState
+  cloud: CloudAuthState,
+  voice: PopupVoiceState
 ): PopupState {
   const recordingOperation = recordingLifecycle.current();
 
@@ -3517,6 +3644,7 @@ function toPopupState(
       companion,
       cloud,
       recordingOperation,
+      voice,
       canStart: recordingOperation === null,
       canStop: false
     };
@@ -3532,6 +3660,7 @@ function toPopupState(
     companion,
     cloud,
     recordingOperation,
+    voice,
     canStart,
     canStop
   };

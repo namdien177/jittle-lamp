@@ -134,6 +134,7 @@ function PublicEvidenceViewer(props: {
         </Link>
       }
       fetchVideoBytes={fetchVideoBytes}
+      loadVoice={loaded.session.loadVoice}
       onVideoError={(videoEl) => resumeVideoFromUrl(videoEl, latestVideoUrlRef.current.url)}
       onClose={() => navigate("/")}
       viewerMode="page"

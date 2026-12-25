@@ -11,6 +11,7 @@ import { ProblemBar, navigateProblems } from "./problem-bar";
 import { useShortcuts } from "./shortcuts";
 import { Stream } from "./stream";
 import { TabList, type TabItem } from "./tab-list";
+import { Transcript, TranscriptActions } from "./transcript";
 import type { ViewerModalProps, ViewerStepChip, ViewerTab } from "./types";
 
 import { seekVideo } from "../seek-video";
@@ -38,9 +39,10 @@ function clampWidth(width: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)));
 }
 
-function panelTabs(props: ViewerModalProps): Array<TabItem<ViewerTab>> {
+export function panelTabs(props: ViewerModalProps): Array<TabItem<ViewerTab>> {
   const tabs: Array<TabItem<ViewerTab>> = [
     { id: "activity", label: "Activity", hint: "What happened, in order" },
+    ...(props.voice && props.voice.lines.length > 0 ? [{ id: "transcript" as const, label: "Transcript" }] : []),
     { id: "network", label: "Requests", count: props.tabCounts.network },
     { id: "console", label: "Console", count: props.tabCounts.console }
   ];
@@ -91,7 +93,21 @@ function TypeSelect(props: ViewerModalProps): React.JSX.Element | null {
   );
 }
 
-const SEARCH_HINT = { activity: "Search everything", network: "Search requests", console: "Search console" } as const;
+function ProblemsToggle(props: ViewerModalProps): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      className="jl-vm-toggle"
+      aria-pressed={props.problemsOnly}
+      data-tip={props.problemsOnly ? "Showing problems only" : "Show problems only"}
+      onClick={() => props.onProblemsOnlyChange(!props.problemsOnly)}
+    >
+      <ListFilter aria-hidden size={14} /> Problems
+    </button>
+  );
+}
+
+const SEARCH_HINT = { activity: "Search everything", transcript: "Search transcript", network: "Search requests", console: "Search console" } as const;
 
 function Toolbar(props: ViewerModalProps & { searchRef: React.RefObject<HTMLInputElement | null> }): React.JSX.Element {
   const hint = SEARCH_HINT[props.activeTab as keyof typeof SEARCH_HINT];
@@ -117,15 +133,7 @@ function Toolbar(props: ViewerModalProps & { searchRef: React.RefObject<HTMLInpu
       </label>
       <TypeSelect {...props} />
       <StepSelect {...props} />
-      <button
-        type="button"
-        className="jl-vm-toggle"
-        aria-pressed={props.problemsOnly}
-        data-tip={props.problemsOnly ? "Showing problems only" : "Show problems only"}
-        onClick={() => props.onProblemsOnlyChange(!props.problemsOnly)}
-      >
-        <ListFilter aria-hidden size={14} /> Problems
-      </button>
+      {props.activeTab === "transcript" ? <TranscriptActions {...props} /> : <ProblemsToggle {...props} />}
     </div>
   );
 }
@@ -187,7 +195,7 @@ export function ViewerPanel(props: ViewerModalProps & { shortcutsEnabled: boolea
   const [focusRequest, setFocusRequest] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const tabs = panelTabs(props);
-  const isStream = activeTab !== "comments" && activeTab !== "info";
+  const hasSearch = activeTab !== "comments" && activeTab !== "info";
 
   const activeOffset = useMemo(() => rows.find((row) => row.id === props.activeItemId)?.offsetMs ?? -1, [rows, props.activeItemId]);
   const nav = navigateProblems(problems, props.openItem?.id ?? null, activeOffset);
@@ -203,7 +211,7 @@ export function ViewerPanel(props: ViewerModalProps & { shortcutsEnabled: boolea
   const focusSearch = (): void => {
     // The field only exists on the event tabs, and it needs the focus before the next key arrives:
     // letters typed right after "/" would run shortcuts instead.
-    if (!isStream) flushSync(() => onTabChange("activity"));
+    if (!hasSearch) flushSync(() => onTabChange("activity"));
     searchRef.current?.focus();
     searchRef.current?.select();
   };
@@ -225,11 +233,12 @@ export function ViewerPanel(props: ViewerModalProps & { shortcutsEnabled: boolea
       <ProblemBar problems={problems} nav={nav} onOpen={props.onProblemOpen} />
       <TabList label="Recording" tabs={tabs} active={activeTab} onSelect={onTabChange} panelId={PANEL_ID} />
       <div className="jl-vm-panel-content" role="tabpanel" id={PANEL_ID} aria-label={tabs.find((tab) => tab.id === activeTab)?.label}>
-        {isStream ? <Toolbar {...props} searchRef={searchRef} /> : null}
-        {isStream ? <ActiveStep {...props} /> : null}
+        {hasSearch ? <Toolbar {...props} searchRef={searchRef} /> : null}
+        {hasSearch ? <ActiveStep {...props} /> : null}
         {activeTab === "comments" ? <CommentsTab {...props} focusRequest={focusRequest} onSeekTo={seekTo} /> : null}
         {activeTab === "info" ? <InfoTab {...props} /> : null}
-        {isStream ? (
+        {activeTab === "transcript" ? <Transcript {...props} /> : null}
+        {hasSearch && activeTab !== "transcript" ? (
           <div className="jl-vm-panel-body">
             <Stream {...props} />
             {props.openItem ? <Inspector item={props.openItem} onClose={props.onOpenItemClose} onCopy={props.onCopy} /> : null}

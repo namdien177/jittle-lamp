@@ -14,6 +14,8 @@ import {
 } from "@jittle-lamp/shared";
 import type { ActionMergeGroup, NetworkSubtype, SessionArchive, StepAnnotation } from "@jittle-lamp/shared";
 
+import { spokenMoments } from "./voice";
+
 export {
   deriveProblems,
   filterTimelineByStep,
@@ -32,6 +34,7 @@ export {
   type QuietGroup,
   type ActivitySource
 } from "./review";
+export { roomLevel, spokenMoments } from "./voice";
 
 export type FeedbackTone = "neutral" | "success" | "error";
 export type AppPhase = "idle" | "loading" | "error" | "viewing";
@@ -270,7 +273,7 @@ export const defaultGapSkipOptions: GapSkipOptions = { leadMs: 1500, settleMs: 1
 /**
  * Video offsets (ms, ascending) that count as steps for skipping: the run's step offsets when the
  * host has them, else the archive's step annotations, else its interactions and errors (an
- * extension recording has no steps).
+ * extension recording has no steps). What someone says always counts, so no sentence is cut.
  */
 export function deriveGapMarkers(archive: SessionArchive, stepOffsetsMs?: Readonly<Record<string, number>> | null): number[] {
   const fromRun = stepOffsetsMs ? Object.values(stepOffsetsMs) : [];
@@ -281,7 +284,8 @@ export function deriveGapMarkers(archive: SessionArchive, stepOffsetsMs?: Readon
       : buildTimeline(archive)
           .filter((item) => item.kind === "interaction" || item.kind === "error")
           .map((item) => item.offsetMs);
-  return [...new Set(offsets.filter((offset) => Number.isFinite(offset) && offset >= 0))].sort((a, b) => a - b);
+  const moments = [...offsets, ...spokenMoments(archive.voice)];
+  return [...new Set(moments.filter((offset) => Number.isFinite(offset) && offset >= 0))].sort((a, b) => a - b);
 }
 
 /**
@@ -314,7 +318,7 @@ export function nextGapMarker(markersMs: readonly number[], currentMs: number): 
 // draws it (jl-core::timeline classify_action / network_severity, jl-app events_of).
 // ---------------------------------------------------------------------------------------------
 
-export type TimelineLane = "actions" | "network" | "console" | "markers";
+export type TimelineLane = "actions" | "network" | "console" | "markers" | "voice";
 export type TimelineLaneMark = {
   id: string;
   lane: TimelineLane;
@@ -348,6 +352,7 @@ function laneMarkOf(item: TimelineItem): TimelineLaneMark | null {
   if (payload.kind === "lifecycle") {
     return { ...base, lane: "markers", durationMs: null, severity: timelineSeverity(item) };
   }
+  if (payload.kind === "voice") return { ...base, lane: "voice", durationMs: payload.durationMs, severity: "info" };
   if (payload.kind === "integration") return { ...base, lane: "actions", durationMs: payload.durationMs, severity: "info" };
   return { ...base, lane: "actions", durationMs: null, severity: "info" };
 }

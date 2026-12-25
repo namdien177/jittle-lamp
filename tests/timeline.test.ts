@@ -8,7 +8,7 @@ const T2 = "2024-06-01T12:00:10.000Z";
 const T3 = "2024-06-01T12:01:00.000Z";
 type BasicInteractionType = "click" | "input" | "submit";
 
-function makeLifecycle(at: string, phase: "idle" | "armed" | "recording" | "processing" | "ready" | "failed", detail = "detail"): SessionEvent {
+function makeLifecycle(at: string, phase: "idle" | "armed" | "recording" | "paused" | "processing" | "ready" | "failed", detail = "detail"): SessionEvent {
   return { at, payload: { kind: "lifecycle", phase, detail } };
 }
 
@@ -71,6 +71,22 @@ function makeMergeArchive() {
     makeInteraction(T3, "click", "#four")
   ]);
 }
+
+describe("a recording that was paused", () => {
+  // Paused from 0:05 to 0:10 on the clock on the wall; the video leaves those five seconds out.
+  const events = [makeLifecycle(T0, "recording"), makeNetwork(T1), makeLifecycle(T1, "paused"), makeLifecycle(T2, "recording"), makeInteraction(T3, "click", "#save")];
+
+  test("shows what came after the pause where it is on the video", () => {
+    const items = buildTimeline(makeArchive(events));
+    expect(items.find((item) => item.kind === "network")?.offsetMs).toBe(5_000);
+    expect(items.find((item) => item.kind === "interaction")?.offsetMs).toBe(55_000);
+  });
+
+  test("keeps the times of the test runner, whose video goes on while a person takes over", () => {
+    const archive = { ...makeArchive(events), recorder: { kind: "e2e-runner" as const, runner: { name: "jl-e2e", version: "1.0.0" } } };
+    expect(buildTimeline(archive).find((item) => item.kind === "interaction")?.offsetMs).toBe(60_000);
+  });
+});
 
 describe("deriveAnchorMs", () => {
   test("returns createdAt for empty sections", () => {

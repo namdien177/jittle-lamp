@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { archiveCompactionVersion } from "@jittle-lamp/shared";
+import {
+	type ArchiveVoice,
+	archiveCompactionVersion,
+	safeParseSessionArchiveJson,
+	sessionArchiveSchema,
+} from "@jittle-lamp/shared";
 import { eq } from "drizzle-orm";
 
 import { createApp } from "../src/app";
@@ -207,4 +212,173 @@ describe("archive compaction", () => {
 			reason: "already current",
 		});
 	});
+
+	it("hides a spoken secret even when that makes the archive no smaller", async () => {
+		const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
+		await applyMigrations(databaseUrl);
+		const { db, artifactStorage, archiveCompactor } = createApp({
+			NODE_ENV: "development",
+			DATABASE_URL: databaseUrl,
+			APP_SECRET: TEST_APP_SECRET,
+		});
+		if (!db || !archiveCompactor) throw new Error("Database was not created");
+		const owner = await ensureUserAndPersonalOrganization(db, {
+			clerkUserId: "user_clerk_compaction_pin",
+			source: "clerk-callback",
+			rawPayload: {},
+		});
+		const withPin = {
+			...sessionArchiveSchema.parse(JSON.parse(archiveJson())),
+			sections: { actions: [], console: [], network: [] },
+			voice: {
+				mimeType: "audio/webm",
+				startOffsetMs: 0,
+				durationMs: 2_000,
+				language: "en-US",
+				levels: [],
+				lines: [
+					{ id: "line-1", startMs: 0, endMs: 900, text: "my pin is 4815" },
+				],
+			},
+		};
+		const original = new TextEncoder().encode(`${JSON.stringify(withPin)}\n`);
+		const s3Key = `archives/${crypto.randomUUID()}.json`;
+		await artifactStorage.putObject({
+			key: s3Key,
+			body: original,
+			contentType: "application/json",
+			checksumSha256: createHash("sha256").update(original).digest("base64"),
+		});
+		const [evidence] = await db
+			.insert(evidences)
+			.values({
+				orgId: owner.organizationId,
+				createdBy: owner.userId,
+				title: "With a PIN",
+				sourceType: "browser",
+			})
+			.returning({ id: evidences.id });
+		if (!evidence) throw new Error("Failed to create evidence");
+		const [artifact] = await db
+			.insert(evidenceArtifacts)
+			.values({
+				evidenceId: evidence.id,
+				kind: "network-log",
+				s3Key,
+				mimeType: "application/json",
+				bytes: original.byteLength,
+				checksum: `sha256:${sha256Hex(original)}`,
+				uploadStatus: "uploaded",
+			})
+			.returning({ id: evidenceArtifacts.id });
+		if (!artifact) throw new Error("Failed to create artifact");
+
+		await archiveCompactor.compact(artifact.id);
+
+		const stored = await artifactStorage.getObject({ key: s3Key });
+		expect(new TextDecoder().decode(stored)).toContain("my pin is ****");
+	});
+
+	// The extension writes version 3, the runner version 5.
+	it.each([
+		[3, {}],
+		[
+			5,
+			{
+				recorder: {
+					kind: "e2e-runner",
+					runner: { name: "test-agent", version: "1.0.0" },
+				},
+			},
+		],
+	])(
+		"keeps the voice of a version %d archive",
+		async (schemaVersion, overrides) => {
+			const voice: ArchiveVoice = {
+				mimeType: "audio/webm",
+				bytes: 1_200_000,
+				startOffsetMs: 1_500,
+				durationMs: 8_000,
+				language: "vi-VN",
+				levels: [0, 40, 80],
+				lines: [
+					{ id: "line-1", startMs: 2_000, endMs: 3_000, text: "Tôi bấm lưu" },
+					{
+						id: "line-2",
+						startMs: 4_000,
+						endMs: 5_000,
+						text: "the password is hunter2",
+					},
+				],
+			};
+			const databaseUrl = `file:/tmp/jittle-lamp-${crypto.randomUUID()}.db`;
+			await applyMigrations(databaseUrl);
+			const { db, artifactStorage, archiveCompactor } = createApp({
+				NODE_ENV: "development",
+				DATABASE_URL: databaseUrl,
+				APP_SECRET: TEST_APP_SECRET,
+			});
+			if (!db || !archiveCompactor) throw new Error("Database was not created");
+			const owner = await ensureUserAndPersonalOrganization(db, {
+				clerkUserId: "user_clerk_compaction_voice",
+				source: "clerk-callback",
+				rawPayload: {},
+			});
+			const original = new TextEncoder().encode(
+				JSON.stringify(
+					{ ...JSON.parse(archiveJson()), schemaVersion, ...overrides, voice },
+					null,
+					2,
+				),
+			);
+			const s3Key = `archives/${crypto.randomUUID()}.json`;
+			await artifactStorage.putObject({
+				key: s3Key,
+				body: original,
+				contentType: "application/json",
+				checksumSha256: createHash("sha256").update(original).digest("base64"),
+			});
+			const [evidence] = await db
+				.insert(evidences)
+				.values({
+					orgId: owner.organizationId,
+					createdBy: owner.userId,
+					title: "With a voice",
+					sourceType: "browser",
+				})
+				.returning({ id: evidences.id });
+			if (!evidence) throw new Error("Failed to create evidence");
+			const [artifact] = await db
+				.insert(evidenceArtifacts)
+				.values({
+					evidenceId: evidence.id,
+					kind: "network-log",
+					s3Key,
+					mimeType: "application/json",
+					bytes: original.byteLength,
+					checksum: `sha256:${sha256Hex(original)}`,
+					uploadStatus: "uploaded",
+				})
+				.returning({ id: evidenceArtifacts.id });
+			if (!artifact) throw new Error("Failed to create artifact");
+
+			expect((await archiveCompactor.compact(artifact.id)).status).toBe(
+				"compacted",
+			);
+			const stored = await artifactStorage.getObject({ key: s3Key });
+			expect(JSON.parse(new TextDecoder().decode(stored)).schemaVersion).toBe(
+				schemaVersion,
+			);
+			const parsed = safeParseSessionArchiveJson(stored);
+			if (!parsed.success) throw parsed.error;
+			const [first, second] = voice.lines;
+			expect(parsed.data.voice).toEqual({
+				...voice,
+				lines: [
+					first,
+					{ ...second, text: "the password is ****" },
+				] as ArchiveVoice["lines"],
+			});
+		},
+	);
 });

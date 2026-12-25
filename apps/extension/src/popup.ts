@@ -1,6 +1,7 @@
 import {
   popupResponseSchema,
   type PopupResponse,
+  popupVoiceStateSchema,
   type PopupState,
   type RecordingOperation
 } from "@jittle-lamp/shared";
@@ -592,6 +593,7 @@ function emptyPopupState(): PopupState {
       checkedAt: new Date().toISOString()
     },
     recordingOperation: null,
+    voice: popupVoiceStateSchema.parse({}),
     canStart: false,
     canStop: false
   };

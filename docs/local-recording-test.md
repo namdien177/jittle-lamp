@@ -53,3 +53,7 @@ The command fails unless it finds:
 - Click, input, keyboard, submit, and navigation events.
 - Info, warning, and error console events.
 - CSS, JavaScript, SVG, fetch, XHR, POST, and error network calls.
+
+## Voice
+
+`bun run --cwd apps/evidence-web test:e2e -g "out loud"` records a tab and a microphone with the built extension and checks the sound, transcript, subtitles and ZIP. Its speech recognition is a stand-in, because Google gives the language model to its own Chrome only. To check the real one, load `apps/extension/dist` in Google Chrome 150 or later, press **Voice** in the recorder bar, choose a language and speak: your words must show up in the setup window, in the side panel while recording, and as subtitles in the viewer.

@@ -61,6 +61,10 @@ gh workflow run publish-chrome.yml --repo namdien177/jittle-lamp --ref main -f r
 
 Retries require the repository owner and current `main`. The original run must be a completed tag-push Release workflow. Its lightweight stable tag must still match the release commit, which must be reachable from protected `main`. Validation and both build jobs must have succeeded. The workflow downloads the original run's extension artifact; it does not move tags or rebuild assets. Publishing runs are serialized.
 
+## What the listing has to say about the microphone
+
+The extension records the microphone when a user turns on **Voice**. Before publishing the first version with it, update the listing in the Developer Dashboard: under Privacy, declare the voice recording and its transcript among the user data that is collected, and say in the description that the voice is recorded only while it is turned on. The privacy policy page (`apps/evidence-web/src/pages/privacy.tsx`) and the voice setup window already say it. The `sidePanel` permission shows the live transcript and adds no install warning.
+
 ## Publisher connection and verification
 
 In the Chrome Web Store Developer Dashboard, open Settings, scroll to Management, and add the service account email under Service account. Google currently permits one service account per publisher.

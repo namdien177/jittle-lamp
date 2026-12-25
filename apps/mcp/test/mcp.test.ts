@@ -7,6 +7,7 @@ import type { SessionEvent } from "@jittle-lamp/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { eq } from "drizzle-orm";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { createApp } from "../../backend/src/app";
 import {
 	evidenceComments,
@@ -260,6 +261,77 @@ describe("local Jittle Lamp MCP", () => {
 			recording: { problems: [{ eventId: failedSaveId }] },
 			comments: [{ body: "0:26 Save returns 500", offsetMs: 26_000 }],
 		});
+	});
+
+	it("uploads a voice in a ZIP and finds what was said", async () => {
+		const files = unzipSync(createAutomationEvidenceZip("mcp-voice-001"));
+		const archive = JSON.parse(
+			new TextDecoder().decode(files["session.archive.json"]),
+		);
+		archive.voice = {
+			mimeType: "audio/webm",
+			durationMs: 4_000,
+			language: "en-US",
+			lines: [
+				{
+					id: "mcp-voice-001:voice:000000",
+					startMs: 2_000,
+					endMs: 3_000,
+					text: "The capacity is gone",
+				},
+			],
+		};
+		const zipPath = join(directory, "voice.zip");
+		await writeFile(
+			zipPath,
+			zipSync({
+				...files,
+				"session.archive.json": strToU8(JSON.stringify(archive)),
+				"voice.webm": strToU8("the voice"),
+			}),
+		);
+		const uploaded = await call("upload_evidence_zip", {
+			zipPath,
+			orgId: user.organizationId,
+		});
+		expect(uploaded.error).toBe(false);
+		const evidenceId = required(uploaded.data.evidence?.id);
+		const found = await call("find_evidence_events", {
+			evidenceId,
+			section: "voice",
+			q: "capacity",
+		});
+		expect(found.data).toMatchObject({
+			total: 1,
+			events: [{ time: "0:02", label: "The capacity is gone" }],
+		});
+		const opened = await call("get_evidence_event", {
+			evidenceId,
+			eventId: "mcp-voice-001:voice:000000",
+		});
+		expect(opened.error).toBe(false);
+	});
+
+	it("opens a manual upload with a voice, but not without its recording", async () => {
+		const file = (key: string, kind: string, mimeType: string) => ({
+			key,
+			kind,
+			mimeType,
+			bytes: 5,
+			checksum: "sha256:abc",
+		});
+		const start = (artifacts: object[]) =>
+			call("start_manual_upload", {
+				sessionId: "mcp-manual-voice",
+				title: "With a voice",
+				artifacts,
+			});
+		const recording = file("recording", "recording", "video/webm");
+		const archive = file("archive", "network-log", "application/json");
+		const voice = file("voice", "attachment", "audio/webm; purpose=voice");
+		expect((await start([recording, archive, voice])).error).toBe(false);
+		expect((await start([archive, voice])).error).toBe(true);
+		expect((await start([recording, archive, voice, voice])).error).toBe(true);
 	});
 
 	it("rejects event ids that could leave the evidence path", async () => {

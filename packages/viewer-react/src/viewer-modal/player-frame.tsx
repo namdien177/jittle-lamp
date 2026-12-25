@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import { ChevronsRight, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Rows3, Volume2, VolumeX } from "lucide-react";
+import { Captions, ChevronsRight, Maximize, Mic, MicOff, Minimize, Pause, Play, RotateCcw, RotateCw, Rows3, Volume2, VolumeX } from "lucide-react";
+import type { ArchiveVoice, VoiceLine } from "@jittle-lamp/shared";
 import type { ReviewProblem, TimelineLaneMark } from "@jittle-lamp/viewer-core";
 
+import { Caption } from "./caption";
 import { CopyFrameButton } from "./copy-frame";
 import { formatClock } from "./format";
 import { useFullscreen } from "./fullscreen";
 import { StepCaption, StepNavButtons, buildStepSegments } from "./seek-bar";
 import { useShortcuts } from "./shortcuts";
+import { useStoredToggle } from "./stored-toggle";
 import { NUDGE_SECONDS, RecordingTimeline, type TimelineComment } from "./timeline";
 import type { ViewerStepChip } from "./types";
+import { useVoiceCaption } from "./voice-caption";
+import { useVoiceFile, useVoiceTrack, type LoadVoice } from "./voice-track";
 
 // Everything around the <video>: the stage, the timeline and the controls. The native and the
 // streaming (video.js) player each bring their own <video> and commands and share this frame.
@@ -32,6 +37,8 @@ export type VideoPlayerProps = {
   onProblemOpen?: (problem: ReviewProblem) => void;
   timelineComments?: readonly TimelineComment[];
   shortcutsEnabled?: boolean;
+  voice?: ArchiveVoice | null;
+  loadVoice?: LoadVoice | null;
 };
 
 export type PlayerState = {
@@ -61,27 +68,12 @@ const PLAYBACK_RATES = [0.5, 1, 1.5, 2];
 const AUTO_HIDE_MS = 2400;
 const DEFAULT_ASPECT_RATIO = 16 / 10;
 const LANES_KEY = "jl-viewer-lanes";
+const VOICE_KEY = "jl-viewer-voice";
+const SUBTITLES_KEY = "jl-viewer-subtitles";
+const VOICE_MIME_TYPE = "audio/webm";
+const NO_LINES: readonly VoiceLine[] = [];
 const EMPTY_MARKS: readonly TimelineLaneMark[] = [];
 const EMPTY_PROBLEMS: readonly ReviewProblem[] = [];
-
-function useLanesPreference(): [boolean, (next: boolean) => void] {
-  const [open, setOpen] = useState(() => {
-    try {
-      return window.localStorage.getItem(LANES_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
-  const update = (next: boolean): void => {
-    setOpen(next);
-    try {
-      window.localStorage.setItem(LANES_KEY, String(next));
-    } catch {
-      // Storage can be unavailable (private mode); the choice then lasts for this view.
-    }
-  };
-  return [open, update];
-}
 
 // The frame takes the recording's own shape, so a tall or wide page never sits in black bars.
 function useAspectRatio(videoRef: React.RefObject<HTMLVideoElement | null>): number {
@@ -119,6 +111,20 @@ function useAutoHide(active: boolean): { hidden: boolean; wake: () => void } {
     };
   }, [wake]);
   return { hidden: active && hidden, wake };
+}
+
+/** Tells the subtitles how much of a full screen the controls cover. */
+function useControlsHeight(wrapperRef: React.RefObject<HTMLElement | null>, isFullscreen: boolean): React.RefObject<HTMLDivElement | null> {
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls || !isFullscreen) return;
+    const measure = (): void => wrapperRef.current?.style.setProperty("--jl-vm-controls-height", `${controls.offsetHeight}px`);
+    const observer = new ResizeObserver(measure);
+    observer.observe(controls);
+    return () => observer.disconnect();
+  }, [wrapperRef, isFullscreen]);
+  return controlsRef;
 }
 
 function StartOverlay(props: { problem: ReviewProblem | null; onPlay: () => void; onProblemOpen: (problem: ReviewProblem) => void }): React.JSX.Element {
@@ -159,18 +165,69 @@ function VolumeControl(props: { volume: number; muted: boolean; onVolume: (volum
   );
 }
 
+function VoiceButton(props: { isHeard: boolean; hasFailed: boolean; onPress: () => void }): React.JSX.Element {
+  const Icon = props.isHeard ? Mic : MicOff;
+  let tip = props.isHeard ? "Turn voice off  V" : "Turn voice on  V";
+  if (props.hasFailed) tip = "The voice did not load. Try again  V";
+  return (
+    <button type="button" className="jl-vm-icon" aria-label="Voice" aria-pressed={props.isHeard} data-active={props.isHeard ? "true" : "false"} data-tip={tip} data-tip-side="top" onClick={props.onPress}>
+      <Icon aria-hidden size={16} />
+    </button>
+  );
+}
+
+function SubtitlesButton(props: { isOn: boolean; onPress: () => void }): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      className="jl-vm-icon"
+      aria-label="Subtitles"
+      aria-pressed={props.isOn}
+      data-active={props.isOn ? "true" : "false"}
+      data-tip={props.isOn ? "Hide subtitles  T" : "Show subtitles  T"}
+      data-tip-side="top"
+      onClick={props.onPress}
+    >
+      <Captions aria-hidden size={17} />
+    </button>
+  );
+}
+
 export function PlayerFrame(props: { player: VideoPlayerProps; state: PlayerState; commands: PlayerCommands; children: React.ReactNode }): React.JSX.Element {
   const { player, state, commands } = props;
   const { currentTime, duration, isPlaying } = state;
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const { isFullscreen, toggleFullscreen } = useFullscreen(wrapperRef);
   const { hidden: controlsHidden, wake } = useAutoHide(isFullscreen && isPlaying);
-  const [lanesOpen, setLanesOpen] = useLanesPreference();
+  const [lanesOpen, setLanesOpen] = useStoredToggle(LANES_KEY, false);
   const ratio = useAspectRatio(player.videoRef);
   const [started, setStarted] = useState(false);
   useEffect(() => {
     if (isPlaying) setStarted(true);
   }, [isPlaying]);
+
+  const voice = player.voice ?? null;
+  const loadVoice = player.loadVoice ?? null;
+  const lines = voice?.lines ?? NO_LINES;
+  const hasLines = lines.length > 0;
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isVoiceOn, setVoiceOn] = useStoredToggle(VOICE_KEY, true);
+  const [areSubtitlesOn, setSubtitlesOn] = useStoredToggle(SUBTITLES_KEY, true);
+  const voiceFile = useVoiceFile(loadVoice, voice?.mimeType ?? VOICE_MIME_TYPE, isVoiceOn);
+  useVoiceTrack({ videoRef: player.videoRef, audioRef, url: voiceFile.url, voice, isOn: isVoiceOn });
+  const caption = useVoiceCaption(player.videoRef, lines, areSubtitlesOn);
+  const controlsRef = useControlsHeight(wrapperRef, isFullscreen && hasLines);
+  const isVoiceHeard = isVoiceOn && loadVoice !== null && !voiceFile.failed;
+  const timelineVoice = useMemo(() => (voice ? { track: voice, isHeard: isVoiceHeard } : undefined), [voice, isVoiceHeard]);
+  const pressVoice = (): void => {
+    // Whoever presses it after a failure wants to hear the voice.
+    if (voiceFile.failed) {
+      voiceFile.retry();
+      setVoiceOn(true);
+      return;
+    }
+    setVoiceOn(!isVoiceOn);
+  };
 
   const segments = useMemo(() => buildStepSegments(player.steps, duration), [player.steps, duration]);
   const problems = player.problems ?? EMPTY_PROBLEMS;
@@ -197,12 +254,15 @@ export function PlayerFrame(props: { player: VideoPlayerProps; state: PlayerStat
       f: toggleFullscreen,
       "<": () => stepRate(-1),
       ">": () => stepRate(1),
+      ...(loadVoice ? { v: pressVoice } : {}),
+      ...(hasLines ? { t: () => setSubtitlesOn(!areSubtitlesOn) } : {}),
       ...(hasMarkers ? { s: () => commands.setSkipGaps(!state.skipGaps) } : {})
     },
     player.shortcutsEnabled === true
   );
 
   const openProblem = player.onProblemOpen;
+  const isAtStart = !started && !isPlaying && currentTime < 0.1;
   return (
     <div
       ref={wrapperRef}
@@ -210,13 +270,15 @@ export function PlayerFrame(props: { player: VideoPlayerProps; state: PlayerStat
       data-playing={isPlaying ? "true" : "false"}
       data-fullscreen={isFullscreen ? "true" : "false"}
       data-controls={controlsHidden ? "hidden" : "visible"}
+      data-voice={loadVoice || hasLines ? "true" : undefined}
       onPointerMove={isFullscreen ? wake : undefined}
     >
       <div className="jl-vm-stage">
         <div className="jl-vm-frame" style={{ "--jl-vm-ratio": ratio } as React.CSSProperties}>
           {props.children}
           <button type="button" className="jl-vm-surface" tabIndex={-1} aria-hidden onClick={commands.togglePlay} />
-          {!started && !isPlaying && currentTime < 0.1 ? (
+          {caption && !isAtStart ? <Caption line={caption} language={voice?.language ?? null} /> : null}
+          {isAtStart ? (
             <StartOverlay
               problem={openProblem ? problems[0] ?? null : null}
               onPlay={commands.togglePlay}
@@ -226,7 +288,8 @@ export function PlayerFrame(props: { player: VideoPlayerProps; state: PlayerStat
         </div>
       </div>
 
-      <div className="jl-vm-controls">
+      {voiceFile.url ? <audio ref={audioRef} src={voiceFile.url} preload="auto" onError={voiceFile.onError} /> : null}
+      <div className="jl-vm-controls" ref={controlsRef}>
         <RecordingTimeline
           currentTime={currentTime}
           duration={duration}
@@ -236,6 +299,7 @@ export function PlayerFrame(props: { player: VideoPlayerProps; state: PlayerStat
           comments={player.timelineComments}
           activeStepId={player.activeStepId}
           lanesOpen={lanesOpen}
+          voice={timelineVoice}
           onSeekTo={commands.seekTo}
           onProblemOpen={openProblem}
         />
@@ -274,6 +338,8 @@ export function PlayerFrame(props: { player: VideoPlayerProps; state: PlayerStat
               {state.rate}×
             </button>
             <VolumeControl volume={state.volume} muted={state.muted} onVolume={commands.setVolume} onToggleMute={commands.toggleMute} />
+            {loadVoice ? <VoiceButton isHeard={isVoiceHeard} hasFailed={voiceFile.failed} onPress={pressVoice} /> : null}
+            {hasLines ? <SubtitlesButton isOn={areSubtitlesOn} onPress={() => setSubtitlesOn(!areSubtitlesOn)} /> : null}
             <CopyFrameButton videoRef={player.videoRef} />
             <button
               type="button"

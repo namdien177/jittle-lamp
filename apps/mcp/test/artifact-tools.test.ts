@@ -134,6 +134,52 @@ describe("MCP artifact tools", () => {
 		});
 	});
 
+	test("pages what people said like any other section", async () => {
+		const spoken = {
+			...archive(),
+			voice: {
+				mimeType: "audio/webm",
+				durationMs: 5_000,
+				lines: [
+					{ id: "line-1", startMs: 1_000, endMs: 2_000, text: "I press save" },
+					{ id: "line-2", startMs: 3_000, endMs: 4_500, text: "It fails" },
+				],
+			},
+		};
+		const { client } = await setup((url) =>
+			url.hostname === "api.example.test" ? debug() : Response.json(spoken),
+		);
+		const result = await client.callTool({
+			name: "read_evidence_events",
+			arguments: { evidenceId: "evidence-1", section: "voice", offset: 1 },
+		});
+		expect(result.structuredContent).toMatchObject({
+			total: 2,
+			returned: 1,
+			nextOffset: null,
+			entries: [
+				{
+					id: "line-2",
+					seq: 1,
+					at: "2026-09-11T00:00:03.000Z",
+					offsetMs: 3_000,
+					payload: { text: "It fails", durationMs: 1_500 },
+				},
+			],
+		});
+	});
+
+	test("reports no spoken lines for a recording without a voice", async () => {
+		const { client } = await setup((url) =>
+			url.hostname === "api.example.test" ? debug() : Response.json(archive()),
+		);
+		const result = await client.callTool({
+			name: "read_evidence_events",
+			arguments: { evidenceId: "evidence-1", section: "voice" },
+		});
+		expect(result.structuredContent).toMatchObject({ total: 0, entries: [] });
+	});
+
 	test("reports previews and page truncation while redacting configured token", async () => {
 		const content = archive(
 			Array.from({ length: 12 }, () => `${config.token}${"x".repeat(20_000)}`),

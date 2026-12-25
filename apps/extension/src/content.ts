@@ -4,13 +4,18 @@ import {
   sanitizeCapturedUrl,
   type PopupResponse,
   type PopupState,
-  type RecordingOperation
+  type RecordingOperation,
+  type VoiceMonitorMessage,
+  type VoiceStatus
 } from "@jittle-lamp/shared";
 import {
+  Captions,
   CircleStop,
   Copy,
   ExternalLink,
   LogIn,
+  Mic,
+  MicOff,
   Monitor,
   Move,
   PanelTop,
@@ -21,7 +26,10 @@ import {
   createElement
 } from "lucide";
 
+import { LevelMeter, levelMeterStyles } from "./level-meter";
 import { deriveRecordingControlState } from "./recording-control-state";
+import { deriveVoiceControl, findMicrophoneProblem, saysVoiceIsMissing } from "./voice-control";
+import { VoiceMonitorClient } from "./voice-monitor";
 
 let activeSessionId: string | null = null;
 let floatingWidget: FloatingWidgetController | null = null;
@@ -437,6 +445,14 @@ class FloatingWidgetController {
   private localRecordingOperation: RecordingOperation | null = null;
   private transientError: string | undefined;
   private captureTarget: CaptureTarget = "tab";
+  private readonly voiceMeter: LevelMeter;
+  private readonly voiceMonitor = new VoiceMonitorClient({
+    onMessage: (message) => this.showVoice(message),
+    onClosed: () => this.forgetVoiceStatus()
+  });
+  private voiceStatus: VoiceStatus | null = null;
+  private voiceError: string | null = null;
+  private isVoiceChanging = false;
   private readonly keepInView = (): void => {
     // The default position stays centered through CSS until the user moves the recorder.
     if (this.host.style.bottom !== "auto" || this.host.hidden) return;
@@ -473,6 +489,11 @@ class FloatingWidgetController {
     this.element<HTMLButtonElement>("target").addEventListener("click", () => {
       this.captureTarget = this.captureTarget === "tab" ? "desktop" : "tab";
       this.syncRecordingControls();
+    });
+    this.voiceMeter = new LevelMeter(this.element("voice-meter"), 4);
+    this.element("voice").addEventListener("click", () => void this.toggleVoice());
+    this.element("transcript").addEventListener("click", () => {
+      void sendPopupRequest("jl/popup-open-transcript").catch(() => undefined);
     });
     this.element("close").addEventListener("click", () => {
       this.hide();
@@ -536,6 +557,8 @@ class FloatingWidgetController {
     window.removeEventListener("resize", this.keepInView);
     if (this.refreshTimer !== null) window.clearInterval(this.refreshTimer);
     this.refreshTimer = null;
+    this.voiceMonitor.close();
+    this.forgetVoiceStatus();
   }
 
   async refresh(): Promise<void> {
@@ -565,7 +588,9 @@ class FloatingWidgetController {
     ++this.requestRevision;
     this.syncRecordingControls();
     try {
-      const response = await sendPopupRequest(type, { captureTarget: this.captureTarget });
+      const voice = this.renderedState?.voice;
+      const openTranscript = Boolean(voice?.enabled && voice.opensTranscript && voice.microphonePermission === "granted");
+      const response = await sendPopupRequest(type, { captureTarget: this.captureTarget, openTranscript });
       this.localRecordingOperation = null;
       this.render(response.state, response.ok ? undefined : response.error);
     } catch (error) {
@@ -578,19 +603,15 @@ class FloatingWidgetController {
   }
 
   private render(state: PopupState, error?: string): void {
-    if (state.activeSession?.sessionId !== this.renderedState?.activeSession?.sessionId ||
-        state.activeSession?.phase !== this.renderedState?.activeSession?.phase) this.transientError = undefined;
+    const isSameSession = state.activeSession?.sessionId === this.renderedState?.activeSession?.sessionId &&
+      state.activeSession?.phase === this.renderedState?.activeSession?.phase;
+    // Allowing the microphone, or turning voice off, answers what the last start complained about.
+    const isSameVoice = state.voice.enabled === this.renderedState?.voice.enabled &&
+      state.voice.microphonePermission === this.renderedState?.voice.microphonePermission;
+    if (!isSameSession || !isSameVoice) this.transientError = undefined;
+    if (!isSameSession) this.voiceError = null;
     this.renderedState = state;
     if (error) this.transientError = error;
-    const failed = state.activeSession?.phase === "failed";
-    const status = this.transientError ?? state.activeSession?.statusText ?? widgetStatusText(state);
-    this.host.dataset.error = String(failed || Boolean(this.transientError));
-    const message = this.element("status");
-    message.textContent = status;
-    message.title = status;
-    message.hidden = !failed && !this.transientError &&
-      (state.activeSession?.phase !== "ready" || isCloudSaveComplete(state));
-    message.setAttribute("role", failed || this.transientError ? "alert" : "status");
     const copy = this.element<HTMLButtonElement>("copy");
     const url = state.activeSession?.phase === "ready" && state.activeSession.statusText
       ? extractFirstUrl(state.activeSession.statusText) : undefined;
@@ -602,12 +623,94 @@ class FloatingWidgetController {
 
   private showError(message: string): void {
     this.transientError = message;
-    this.host.dataset.error = "true";
-    const status = this.element("status");
-    status.textContent = message;
-    status.title = message;
-    status.hidden = false;
-    status.setAttribute("role", "alert");
+    this.syncStatusLine();
+  }
+
+  private syncStatusLine(): void {
+    const session = this.renderedState?.activeSession;
+    const hasFailed = session?.phase === "failed" || Boolean(this.transientError);
+    const isSaved = session?.phase === "ready" && !isCloudSaveComplete(this.renderedState);
+    const voiceProblem = hasFailed ? null : this.findVoiceProblem();
+    const text = this.transientError ?? voiceProblem ?? session?.statusText ??
+      (this.renderedState ? widgetStatusText(this.renderedState) : "");
+
+    this.host.dataset.error = String(hasFailed);
+    this.host.dataset.warning = String(voiceProblem !== null);
+    const message = this.element("status");
+    // Writing the same words again would make a screen reader say them again.
+    if (message.textContent !== text) message.textContent = text;
+    message.title = text;
+    message.hidden = !hasFailed && voiceProblem === null && !isSaved;
+    message.setAttribute("role", hasFailed ? "alert" : "status");
+  }
+
+  private findVoiceProblem(): string | null {
+    if (this.voiceError) return this.voiceError;
+    const session = this.renderedState?.activeSession;
+    if (session?.phase === "ready" && saysVoiceIsMissing(session.statusText)) return session.statusText ?? null;
+    return findMicrophoneProblem(this.voiceStatus);
+  }
+
+  private async toggleVoice(): Promise<void> {
+    if (this.isVoiceChanging) return;
+    const { request } = deriveVoiceControl(this.renderedState, this.voiceStatus);
+    this.isVoiceChanging = true;
+    this.voiceError = null;
+    this.transientError = undefined;
+    ++this.requestRevision;
+    this.syncRecordingControls();
+    try {
+      const response = await sendPopupRequest(request);
+      this.render(response.state);
+      if (!response.ok) this.voiceError = response.error ?? "The microphone did not start.";
+    } catch (error) {
+      this.voiceError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.isVoiceChanging = false;
+      this.syncRecordingControls();
+    }
+  }
+
+  private showVoice(message: VoiceMonitorMessage): void {
+    if (message.type === "level") {
+      if (this.voiceStatus?.microphone === "on") this.voiceMeter.push(message.level);
+      return;
+    }
+    if (message.type !== "status") return;
+
+    this.voiceStatus = message;
+    if (message.microphone === "on") this.voiceError = null;
+    if (message.microphone !== "on") this.voiceMeter.rest();
+    this.syncRecordingControls();
+  }
+
+  private forgetVoiceStatus(): void {
+    this.voiceStatus = null;
+    this.voiceMeter.rest();
+  }
+
+  private syncVoice(isBusy: boolean): void {
+    const phase = this.renderedState?.activeSession?.phase;
+    const isRecording = phase === "recording" || phase === "paused";
+    if (isRecording && !this.host.hidden) this.voiceMonitor.open();
+    if (!isRecording) {
+      this.voiceMonitor.close();
+      this.forgetVoiceStatus();
+    }
+
+    const view = deriveVoiceControl(this.renderedState, this.voiceStatus);
+    const hasNoSound = view.look === "muted" || view.look === "failed";
+    const button = this.element<HTMLButtonElement>("voice");
+    button.dataset.look = view.look;
+    button.disabled = isBusy;
+    button.title = view.title;
+    button.setAttribute("aria-pressed", String(view.isPressed));
+    button.setAttribute("aria-busy", String(this.isVoiceChanging));
+    button.dataset.loading = String(this.isVoiceChanging);
+    this.element("voice-label").textContent = view.look === "muted" ? "Muted" : "Voice";
+    hydrateButtonIcon(button, hasNoSound ? "MicOff" : "Mic");
+    this.element("voice-meter").hidden = !isRecording || (view.look !== "on" && view.look !== "muted");
+    this.element("transcript").hidden = !view.showsTranscript;
   }
 
   private syncRecordingControls(): void {
@@ -658,6 +761,8 @@ class FloatingWidgetController {
     target.setAttribute("aria-label", target.title);
     this.element("target-label").textContent = this.captureTarget === "tab" ? "Tab" : "Screen";
     hydrateButtonIcon(target, this.captureTarget === "tab" ? "PanelTop" : "Monitor");
+    this.syncVoice(state === null || this.actionInFlight || controls.busy);
+    this.syncStatusLine();
   }
 
   isMounted(): boolean {
@@ -710,8 +815,11 @@ async function sendPopupRequest(
     | "jl/popup-abort-recording"
     | "jl/popup-start-cloud-sign-in"
     | "jl/popup-open-evidence-list"
-    | "jl/popup-logout-cloud",
-  options: { playTabAudio?: boolean; captureTarget?: CaptureTarget } = {}
+    | "jl/popup-logout-cloud"
+    | "jl/popup-turn-on-voice"
+    | "jl/popup-turn-off-voice"
+    | "jl/popup-open-transcript",
+  options: { playTabAudio?: boolean; captureTarget?: CaptureTarget; openTranscript?: boolean } = {}
 ): Promise<PopupResponse> {
   return popupResponseSchema.parse(
     await chrome.runtime.sendMessage({
@@ -720,7 +828,8 @@ async function sendPopupRequest(
         ? {
             playTabAudio: options.playTabAudio ?? false,
             captureTarget: options.captureTarget ?? "tab",
-            requestSiteAccess: true
+            requestSiteAccess: true,
+            openTranscript: options.openTranscript ?? false
           }
         : {})
     })
@@ -857,10 +966,13 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 const floatingWidgetIcons = {
+  Captions,
   CircleStop,
   Copy,
   ExternalLink,
   LogIn,
+  Mic,
+  MicOff,
   Monitor,
   Move,
   PanelTop,
@@ -968,13 +1080,21 @@ function floatingWidgetTemplate(): string {
         flex: 0 0 auto; height: 32px; padding: 0 9px; border: 1px solid transparent;
         border-radius: 7px; background: transparent; color: inherit; font: inherit;
         font-weight: 600; white-space: nowrap; cursor: pointer;
+        transition: transform 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
       }
+      button:active:not(:disabled) { transform: scale(.96); }
       button:hover:not(:disabled) { background: #ffffff18; }
       button:disabled { opacity: .4; cursor: default; }
       button:focus-visible { outline: 2px solid #8ae3b0; outline-offset: 1px; }
       .jl-icon { width: 30px; padding: 0; }
       .jl-icon-svg { width: 16px; height: 16px; display: block; }
       .jl-target { background: #ffffff0d; border-color: #ffffff24; color: #dce6df; }
+      .jl-voice { border-color: #ffffff24; color: #dce6df; }
+      [data-role="voice-label"] { min-width: 37px; text-align: center; }
+      .jl-voice[data-look="on"] { background: #9fe3b72e; border-color: #9fe3b780; color: #b7edcb; }
+      .jl-voice[data-look="on"]:hover:not(:disabled) { background: #9fe3b742; }
+      .jl-voice[data-look="muted"] { border-color: #f0c98a66; color: #f0c98a; }
+      .jl-voice[data-look="failed"] { background: #63332f8c; border-color: #ffb4a766; color: #ffb4a7; }
       .jl-start { background: #9fe3b7; color: #14271c; }
       .jl-start:hover:not(:disabled), .jl-save:hover:not(:disabled) { background: #b7edcb; color: #14271c; }
       .jl-stop { background: #63332f; color: #ffded8; }
@@ -990,6 +1110,9 @@ function floatingWidgetTemplate(): string {
       .jl-divider { width: 1px; height: 18px; background: #ffffff24; margin: 0 2px; }
       .jl-status { max-width: 450px; max-height: 34px; margin: 4px 5px 0; overflow: auto; overflow-wrap: anywhere; font-size: 11px; line-height: 16px; }
       :host([data-error="true"]) .jl-status { color: #ffb4a7; }
+      :host([data-warning="true"]) .jl-float { opacity: 1; }
+      :host([data-warning="true"]) .jl-status { color: #f0c98a; }
+      ${levelMeterStyles}
       [data-loading="true"] .jl-action-icon { animation: jl-pulse 800ms ease infinite alternate; }
       @keyframes jl-pulse { to { opacity: .25; } }
       @keyframes jl-recording-beacon {
@@ -1018,6 +1141,8 @@ function floatingWidgetTemplate(): string {
         <button class="jl-icon" data-role="drag" title="Move recorder. Use arrow keys when focused." aria-label="Move recorder"><span data-icon="Move"></span></button>
         <span class="jl-phase" data-role="phase" role="status" aria-live="polite" aria-atomic="true">READY</span>
         <button class="jl-target" data-role="target" title="Record tab. Click to record screen or window." aria-label="Record tab. Click to record screen or window."><span data-icon="PanelTop"></span><span data-role="target-label">Tab</span></button>
+        <button class="jl-voice" data-role="voice" aria-label="Voice" aria-pressed="false" disabled><span class="jl-action-icon" data-icon="Mic"></span><span data-role="voice-meter" hidden></span><span class="jl-label" data-role="voice-label">Voice</span></button>
+        <button class="jl-icon" data-role="transcript" title="Open the live transcript" aria-label="Open the live transcript" hidden><span data-icon="Captions"></span></button>
         <button class="jl-start" data-role="start" data-action="jl/popup-start-recording" disabled><span class="jl-action-icon" data-icon="Play"></span><span class="jl-label" data-role="start-label">Start</span></button>
         <button data-role="pause" data-action="pause" hidden><span class="jl-action-icon" data-icon="Pause"></span><span class="jl-label" data-role="pause-label">Pause</span></button>
         <button class="jl-stop" data-role="stop" data-action="jl/popup-stop-recording" hidden><span class="jl-action-icon" data-icon="CircleStop"></span><span class="jl-label" data-role="stop-label">Stop</span></button>
