@@ -167,6 +167,7 @@ function createPopupState(phase?: CapturePhase): PopupState {
       checkedAt: "2026-01-01T00:00:00.000Z"
     },
     recordingOperation: null,
+    voice: { enabled: false, language: null, microphoneId: null, opensTranscript: true, microphonePermission: "prompt" },
     canStart: phase === undefined || phase === "ready" || phase === "failed",
     canStop: phase === "armed" || phase === "recording" || phase === "paused"
   };

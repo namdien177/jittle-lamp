@@ -34,6 +34,9 @@ export const extensionManifest = {
     service_worker: "background.js",
     type: "module"
   },
+  side_panel: {
+    default_path: "voice-panel.html"
+  },
   commands: {
     _execute_action: {
       suggested_key: {
@@ -50,7 +53,8 @@ export const extensionManifest = {
     "downloads",
     "tabCapture",
     "debugger",
-    "offscreen"
+    "offscreen",
+    "sidePanel"
   ],
   optional_permissions: [
     "webRequest"

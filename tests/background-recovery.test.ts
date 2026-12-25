@@ -1,6 +1,6 @@
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
-import { createSessionDraft, transitionDraftPhase, updateDraftPage, type CaptureSessionDraft } from "@jittle-lamp/shared";
+import { createSessionDraft, transitionDraftPhase, updateDraftPage, type CaptureSessionDraft, type PopupResponse } from "@jittle-lamp/shared";
 
 type BackgroundModule = typeof import("../apps/extension/src/background");
 type StubTab = {
@@ -14,6 +14,19 @@ type ChromeHarness = ReturnType<typeof createChromeHarness>;
 
 let backgroundTest: BackgroundModule["__backgroundTest"];
 let chromeHarness: ChromeHarness;
+
+const originalGlobals = (["chrome", "clients", "fetch"] as const).map((name) => ({
+  name,
+  descriptor: Object.getOwnPropertyDescriptor(globalThis, name)
+}));
+
+// Tests of other parts run in the same process and need the real ones back.
+afterAll(() => {
+  for (const { name, descriptor } of originalGlobals) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    if (!descriptor) Reflect.deleteProperty(globalThis, name);
+  }
+});
 
 beforeAll(async () => {
   chromeHarness = createChromeHarness();
@@ -1279,6 +1292,225 @@ describe("background recovery", () => {
   });
 });
 
+describe("recording a voice", () => {
+  const settingsKey = "jittle-lamp.voice-settings";
+  const settings = { enabled: true, language: "vi-VN", microphoneId: "headset", opensTranscript: true };
+  const pageSender = { tab: { id: 7, windowId: 3 } } as chrome.runtime.MessageSender;
+  let restoreNavigator: () => void;
+
+  beforeEach(() => {
+    restoreNavigator = setNavigatorForTest({ permissions: chromeHarness.permissions });
+    chromeHarness.setTab({ id: 7, status: "complete", title: "Example", url: "https://example.com/start" });
+  });
+
+  afterEach(() => {
+    restoreNavigator();
+  });
+
+  async function saveSettings(value: unknown): Promise<void> {
+    await chromeHarness.chrome.storage.local.set({ [settingsKey]: value });
+  }
+
+  function sentMessage(type: string): unknown {
+    return chromeHarness.runtimeMessages.find((message) => hasMessageType(message, type));
+  }
+
+  async function request(message: { type: string; [key: string]: unknown }): Promise<PopupResponse> {
+    return (await chromeHarness.dispatchRuntimeMessage(message, pageSender)).response as PopupResponse;
+  }
+
+  test("is off until somebody turns it on", async () => {
+    const { state } = await request({ type: "jl/popup-get-state" });
+    expect(state.voice).toEqual({ enabled: false, language: null, microphoneId: null, opensTranscript: true, microphonePermission: "granted" });
+
+    await request({ type: "jl/popup-start-recording" });
+    expect(sentMessage("jl/offscreen-start-recording")).not.toHaveProperty("voice");
+  });
+
+  test("goes to the recorder with its language and microphone", async () => {
+    await saveSettings(settings);
+    const response = await request({ type: "jl/popup-start-recording" });
+
+    expect(response.ok).toBeTrue();
+    expect(sentMessage("jl/offscreen-start-recording")).toMatchObject({ voice: { language: "vi-VN", microphoneId: "headset" } });
+  });
+
+  test("does not start a recording whose voice would be missing", async () => {
+    await saveSettings(settings);
+    chromeHarness.setMicrophonePermission("prompt");
+
+    const response = await request({ type: "jl/popup-start-recording" });
+
+    expect(response).toMatchObject({ ok: false, error: "Allow the microphone in the window that opened, or turn Voice off. Then start again." });
+    expect(response.state.activeSession).toBeNull();
+    expect(sentMessage("jl/offscreen-start-recording")).toBeUndefined();
+    expect(chromeHarness.setupWindows).toHaveLength(1);
+  });
+
+  test("says in the recording why the voice is missing", async () => {
+    await saveSettings(settings);
+    chromeHarness.setOffscreenStartResponse({ ok: true, voiceError: "No microphone was found." });
+
+    const response = await request({ type: "jl/popup-start-recording" });
+    expect(response.ok).toBeTrue();
+    expect(response.state.activeSession?.statusText).toStartWith("Started without the voice: No microphone was found.");
+
+    await request({ type: "jl/popup-stop-recording" });
+    expect(sentMessage("jl/offscreen-stop-and-export")).toMatchObject({ archive: { notes: ["Started without the voice: No microphone was found."] } });
+  });
+
+  test("says so when the voice could not be saved", async () => {
+    await backgroundTest.saveDraft(createRecordingDraft());
+    chromeHarness.setOffscreenStopResponse({ ok: true, destination: "cloud", cloudUrl: "https://jittlelamp.dev/evidence/1", voiceError: "The voice could not be saved." });
+
+    await request({ type: "jl/popup-stop-recording" });
+
+    expect(lastLifecycleDetail(await backgroundTest.readDraft())).toBe(
+      "Saved session directly to cloud: https://jittlelamp.dev/evidence/1 Saved without the voice: The voice could not be saved."
+    );
+  });
+
+  test("opens the setup and changes nothing while the microphone is not allowed", async () => {
+    chromeHarness.setMicrophonePermission("denied");
+
+    const response = await request({ type: "jl/popup-turn-on-voice" });
+    await request({ type: "jl/popup-turn-on-voice" });
+
+    expect(response.ok).toBeTrue();
+    expect(response.state.voice).toMatchObject({ enabled: false, microphonePermission: "denied" });
+    expect(chromeHarness.getLocalValue(settingsKey)).toBeUndefined();
+    // The second time the window that is open comes to the front.
+    expect(chromeHarness.setupWindows).toHaveLength(1);
+    expect(chromeHarness.focusedWindows).toEqual([100]);
+  });
+
+  test("turns the microphone on and off during a recording", async () => {
+    await saveSettings({ ...settings, enabled: false });
+    const draft = createRecordingDraft();
+    await backgroundTest.saveDraft(draft);
+
+    const on = await request({ type: "jl/popup-turn-on-voice" });
+    expect(on.state.voice.enabled).toBeTrue();
+    expect(sentMessage("jl/offscreen-turn-on-microphone")).toEqual({
+      type: "jl/offscreen-turn-on-microphone", sessionId: draft.sessionId, voice: { language: "vi-VN", microphoneId: "headset" }
+    });
+
+    // A mute is for this recording. The next one has the voice again.
+    const off = await request({ type: "jl/popup-turn-off-voice" });
+    expect(off.state.voice.enabled).toBeTrue();
+    expect(sentMessage("jl/offscreen-mute-microphone")).toEqual({ type: "jl/offscreen-mute-microphone", sessionId: draft.sessionId });
+    expect(off.state.activeSession?.phase).toBe("recording");
+  });
+
+  test("still mutes after Chrome stopped the service worker", async () => {
+    await saveSettings(settings);
+    await backgroundTest.saveDraft(createRecordingDraft());
+    await backgroundTest.resetForTests({ preserveStorage: true });
+
+    const response = await request({ type: "jl/popup-turn-off-voice" });
+
+    expect(response).toMatchObject({ ok: true, state: { voice: { enabled: true, language: "vi-VN" } } });
+    expect(sentMessage("jl/offscreen-mute-microphone")).toBeDefined();
+  });
+
+  test("turns the voice off for the next recordings when nothing is recording", async () => {
+    await saveSettings(settings);
+
+    const response = await request({ type: "jl/popup-turn-off-voice" });
+
+    expect(response.state.voice).toMatchObject({ enabled: false, language: "vi-VN" });
+    expect(sentMessage("jl/offscreen-mute-microphone")).toBeUndefined();
+  });
+
+  test("does not bring back a muted voice when somebody only chooses whether the transcript opens", async () => {
+    await saveSettings(settings);
+    await backgroundTest.saveDraft(createRecordingDraft());
+
+    const response = await request({ type: "jl/popup-save-opens-transcript", opensTranscript: false });
+
+    // Only that choice: the panel may show an older language or microphone than the setup saved.
+    expect(chromeHarness.getLocalValue(settingsKey)).toEqual({ ...settings, opensTranscript: false });
+    expect(response.state.voice.opensTranscript).toBeFalse();
+    expect(sentMessage("jl/offscreen-turn-on-microphone")).toBeUndefined();
+  });
+
+  test("tells when the microphone does not start, and records on", async () => {
+    await backgroundTest.saveDraft(createRecordingDraft());
+    chromeHarness.setMicrophoneResponse({ ok: true, voiceError: "No microphone was found." });
+
+    const response = await request({ type: "jl/popup-turn-on-voice" });
+
+    expect(response).toMatchObject({ ok: false, error: "No microphone was found.", state: { activeSession: { phase: "recording" } } });
+  });
+
+  test("uses what the setup saved in the recording that is running", async () => {
+    await backgroundTest.saveDraft(createPausedDraft());
+
+    const response = await request({ type: "jl/popup-save-voice-settings", settings });
+
+    expect(response.state.voice).toMatchObject(settings);
+    expect(chromeHarness.getLocalValue(settingsKey)).toEqual(settings);
+    expect(sentMessage("jl/offscreen-turn-on-microphone")).toMatchObject({ voice: { language: "vi-VN", microphoneId: "headset" } });
+  });
+
+  test("leaves the recorder alone when nothing is recording", async () => {
+    await request({ type: "jl/popup-save-voice-settings", settings });
+
+    expect(chromeHarness.getLocalValue(settingsKey)).toEqual(settings);
+    expect(sentMessage("jl/offscreen-turn-on-microphone")).toBeUndefined();
+  });
+
+  test("does not take a mute that comes too late as a choice for the next recording", async () => {
+    await saveSettings(settings);
+    await backgroundTest.saveDraft(transitionDraftPhase(createRecordingDraft(), "processing", "Finished recording."));
+
+    expect((await request({ type: "jl/popup-turn-off-voice" })).state.voice.enabled).toBeTrue();
+  });
+
+  test("does not wait for the upload of a recording that is over", async () => {
+    const upload = createDeferred<unknown>();
+    await backgroundTest.saveDraft(createRecordingDraft());
+    chromeHarness.setOffscreenStopResponse(upload.promise);
+    const stopping = chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-stop-recording" });
+    await waitForRuntimeMessage("jl/offscreen-stop-and-export");
+
+    expect((await request({ type: "jl/popup-turn-on-voice" })).state.voice.enabled).toBeTrue();
+
+    upload.resolve({ ok: true, destination: "downloads" });
+    await stopping;
+  });
+
+  test("opens the transcript before anything else, while Chrome knows about the click", async () => {
+    const opening = chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-open-transcript" }, pageSender);
+    expect(chromeHarness.openedPanels).toEqual([{ windowId: 3 }]);
+    await opening;
+
+    const starting = chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-start-recording", openTranscript: true }, pageSender);
+    expect(chromeHarness.openedPanels).toHaveLength(2);
+    await starting;
+
+    await request({ type: "jl/popup-start-recording" });
+    expect(chromeHarness.openedPanels).toHaveLength(2);
+  });
+
+  test("records only once the page has the width it keeps beside the transcript", async () => {
+    await saveSettings(settings);
+    // The page is squeezed for a moment while the panel slides in.
+    chromeHarness.setTabWidths([...Array<number>(8).fill(1440), 1380, 1300, 1220, 1140, 1054]);
+
+    await chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-start-recording", openTranscript: true }, pageSender);
+    await waitForRuntimeMessage("jl/offscreen-start-recording");
+
+    expect(chromeHarness.tabWidthAtRecordingStart()).toBe(1054);
+  });
+
+  test("treats settings it cannot read as never set", async () => {
+    await saveSettings({ enabled: "yes" });
+
+    expect((await request({ type: "jl/popup-get-state" })).state.voice).toMatchObject({ enabled: false, language: null });
+  });
+});
+
 function createRecordingDraft(): CaptureSessionDraft {
   return transitionDraftPhase(
     createSessionDraft({
@@ -1424,6 +1656,7 @@ function freezeSystemTime(isoTimestamp: string): () => void {
 }
 
 function setNavigatorForTest(navigatorValue: {
+  permissions?: { query: () => Promise<{ state: PermissionState }> };
   userAgent?: string;
   userAgentData?: {
     brands?: Array<{
@@ -1460,7 +1693,8 @@ function createDeferred<Value>() {
 }
 
 async function waitForRuntimeMessage(type: string): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  const endsAt = Date.now() + 3_000;
+  while (Date.now() < endsAt) {
     if (chromeHarness.runtimeMessages.some((message) => hasMessageType(message, type))) {
       return;
     }
@@ -1511,6 +1745,14 @@ function createChromeHarness() {
     recordingBytes: 128,
     eventBytes: 64
   };
+  let microphoneResponse: unknown = { ok: true };
+  let microphonePermission: PermissionState = "granted";
+  const setupWindows: Array<{ windowId: number; url: string }> = [];
+  const focusedWindows: number[] = [];
+  const openedPanels: Array<{ windowId?: number }> = [];
+  // What the page measures each time somebody asks; the last one stays.
+  let tabWidths: number[] = [];
+  let widthAtRecordingStart: number | undefined;
   let offscreenRecorderStopResponse: unknown = {
     ok: true,
     recordingBytes: 128
@@ -1570,7 +1812,12 @@ function createChromeHarness() {
         }
 
         if (hasMessageType(message, "jl/offscreen-start-recording")) {
+          widthAtRecordingStart = tabWidths[0];
           return offscreenStartResponse;
+        }
+
+        if (hasMessageType(message, "jl/offscreen-turn-on-microphone")) {
+          return microphoneResponse;
         }
 
         if (hasMessageType(message, "jl/offscreen-stop-recording")) {
@@ -1581,6 +1828,22 @@ function createChromeHarness() {
       },
       getURL(path: string): string {
         return `chrome-extension://test/${path}`;
+      },
+      async getContexts(filter: chrome.runtime.ContextFilter): Promise<Array<{ windowId: number }>> {
+        return setupWindows.filter((window) => filter.documentUrls?.includes(window.url));
+      }
+    },
+    windows: {
+      async create(input: { url: string }): Promise<void> {
+        setupWindows.push({ windowId: 100 + setupWindows.length, url: input.url });
+      },
+      async update(windowId: number): Promise<void> {
+        focusedWindows.push(windowId);
+      }
+    },
+    sidePanel: {
+      async open(input: { windowId?: number }): Promise<void> {
+        openedPanels.push(input);
       }
     },
     debugger: debuggerApi,
@@ -1602,7 +1865,8 @@ function createChromeHarness() {
           throw new Error(`Unknown tab ${tabId}`);
         }
 
-        return { ...tab };
+        const width = tabWidths.length > 1 ? tabWidths.shift() : tabWidths[0];
+        return { ...tab, ...(width === undefined ? {} : { width }) };
       },
       async create(): Promise<void> {},
       async query(): Promise<chrome.tabs.Tab[]> {
@@ -1858,6 +2122,22 @@ function createChromeHarness() {
       queuedResponses.push(response);
       fetchResponses.set(url, queuedResponses);
     },
+    setupWindows,
+    focusedWindows,
+    openedPanels,
+    setTabWidths(widths: number[]): void {
+      tabWidths = [...widths];
+    },
+    tabWidthAtRecordingStart: () => widthAtRecordingStart,
+    permissions: {
+      query: async () => ({ state: microphonePermission })
+    },
+    setMicrophonePermission(state: PermissionState): void {
+      microphonePermission = state;
+    },
+    setMicrophoneResponse(response: unknown): void {
+      microphoneResponse = response;
+    },
     getClientMatches(): Array<{ url: string }> {
       return offscreenPresent ? [{ url: chrome.runtime.getURL("offscreen.html") }] : [];
     },
@@ -1875,6 +2155,12 @@ function createChromeHarness() {
       tabsById.clear();
       alarms.clear();
       offscreenPresent = false;
+      microphoneResponse = { ok: true };
+      microphonePermission = "granted";
+      setupWindows.length = 0;
+      focusedWindows.length = 0;
+      openedPanels.length = 0;
+      tabWidths = [];
       networkPermissionGranted = true;
       nextPermissionRequestResult = true;
       nextTabMessageError = null;
