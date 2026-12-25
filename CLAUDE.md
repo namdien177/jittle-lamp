@@ -67,10 +67,11 @@ One active-tab session at a time. The runtimes (built by `scripts/build.ts`, man
 
 - `popup.ts` — explicit start/stop/status UI
 - `background.ts` — service worker; canonical session control, debugger-backed network capture, draft checkpointing in session storage, companion/cloud-auth probing, recovery via alarms
-- `offscreen.ts` — owns `MediaRecorder` and download export
+- `offscreen.ts` — owns `MediaRecorder` and download export; with `voice-session.ts` also the microphone and its on-device transcript
+- `voice-setup.ts`, `voice-panel.ts` — the window that allows the microphone, and the live transcript in the side panel
 - `content.ts` + `network-probe.ts` — interaction capture and page handshakes
 
-Captured artifacts: `recording.webm` + structured session archive JSON. URLs and interaction metadata are sanitized (no raw typed field values). The extension hands artifacts to the desktop companion server if available, else falls back to `chrome.downloads`.
+Captured artifacts: `recording.webm` + structured session archive JSON, and `voice.webm` when the user records their voice (`docs/recording.md`, Voice). URLs and interaction metadata are sanitized (no raw typed field values). The extension hands artifacts to the desktop companion server if available, else falls back to `chrome.downloads`.
 
 **Permission/manifest changes** must go through `apps/extension/scripts/manifest.ts` and be called out in the PR. Build-time origins are injected via `define` (`__JITTLE_LAMP_API_ORIGIN__`, `__JITTLE_LAMP_WEB_ORIGIN__`).
 

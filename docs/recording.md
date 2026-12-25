@@ -12,12 +12,14 @@
 8. If the companion server is running, artifacts are handed to the desktop app. Otherwise Chromium prompts you to save the session artifacts:
    - `recording.webm`
    - `session.archive.json`
+   - `voice.webm`, when you recorded your voice
 
 ### Recorder architecture
 
 - **popup**: start/stop/status UI
 - **background**: canonical session controller, storage checkpointing, and debugger bridge
 - **offscreen document**: `MediaRecorder`, chunk aggregation, and fallback browser download export
+- **voice setup window** and **transcript side panel**: allow the microphone, and show the live transcript (see Voice)
 - **desktop companion server**: localhost intake route used by the extension to hand artifacts to the app
 - **content script**: content-ready + interaction capture (`click`, `input`, `submit`, `navigation`)
 
@@ -34,6 +36,19 @@ When the Chrome debugger is attached, the recorder now exports richer per-reques
 - omission/truncation metadata when bodies are unavailable or too large to store in-session
 
 Requests are captured from both CDP and an in-page probe; duplicates from the two sources are dropped.
+
+### Voice
+
+Press **Voice** in the recorder bar to record what you say. The first time, a window asks for the microphone, lets you choose the language and shows your own words as a test. After that the button is on or off before a recording, and mutes during one. A mute ends with the recording.
+
+- **Its own file.** The microphone goes into `voice.webm` (mono Opus, 32 kbit/s, about 1.2 MB for 5 minutes), never into the video. The viewer plays both together, and the voice can be turned off there. `voice.startOffsetMs` says where the file starts on the video, for a microphone that was turned on midway.
+- **The transcript is made on the user's computer** by Chrome's on-device speech recognition (`processLocally`, never the variant that sends sound to Google). It needs Chrome 150 or later and a one-time language download. Without it the voice is still recorded and the recorder says why there is no transcript. The backend never transcribes, transcodes or decodes a voice.
+- **Live transcript.** It opens in Chrome's side panel, which is not part of a recorded tab, so the words are never burned into the video. "Open when I start recording" in the panel turns that off.
+- **In the archive.** `voice` in `session.archive.json` holds the language, loudness ten times a second for the waveform, and the lines, each short enough for a subtitle, with times on the video's clock (pauses do not count). It is an optional field in schema 3 and 5, not an entry in `artifacts`, because released desktop apps refuse an archive with an artifact kind they do not know.
+- **Masking.** Compaction hides card numbers and values such as "the password is hunter2" in the lines. The sound itself is not changed.
+- **Stored** as an `attachment` artifact of the type `audio/webm; purpose=voice` (`isVoiceArtifact`), at most 10 MB. That type tells it from any other sound somebody attaches. Playback answers include its signed link; agents read the words under `recording.voice` and `section=voice`.
+
+Limits today: the macOS app plays the video without the voice, and drops `voice` from an archive it saves again. Its companion refuses `voice.webm`, so a recording with a voice is downloaded instead of handed over.
 
 ### Session archive compaction
 

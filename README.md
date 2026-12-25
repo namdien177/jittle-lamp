@@ -152,7 +152,7 @@ Docker, Compose and systemd setups are in [`deploy/runner/`](deploy/runner), and
 
 The test runner isn't the only source of evidence. People record sessions too:
 
-1. **Record** with the Chromium extension. Press **Start** on any `http(s)` page and **Stop** when done. It captures `recording.webm` and `session.archive.json`.
+1. **Record** with the Chromium extension. Press **Start** on any `http(s)` page and **Stop** when done. It captures `recording.webm` and `session.archive.json`. Turn on **Voice** to tell what you see: your voice becomes a separate `voice.webm`, and a live transcript made on your computer becomes subtitles and lines between the events.
 2. **Review** in the macOS desktop app. It receives recordings from the extension, plays them against the timeline, and lets you inspect network requests and add tags and notes. It can also record the screen, a window or an app itself, with that app's logs.
 3. **Share** by uploading to your organisation and sending a link. The evidence web viewer renders the same review UI in the browser.
 
