@@ -103,6 +103,7 @@ const eventSectionSchema = t.Union([
 	t.Literal("actions"),
 	t.Literal("console"),
 	t.Literal("network"),
+	t.Literal("voice"),
 ]);
 
 const evidenceEventsQuerySchema = t.Object({
@@ -192,6 +193,20 @@ const recordingOutlineSchema = t.Object({
 		}),
 	),
 	notes: t.Array(t.String()),
+	// What was said while recording.
+	voice: t.Nullable(
+		t.Object({
+			language: t.Nullable(t.String()),
+			durationMs: t.Number(),
+			lines: t.Array(
+				t.Object({
+					eventId: t.String(),
+					...momentFields,
+					text: t.String(),
+				}),
+			),
+		}),
+	),
 	gaps: t.Array(t.Object({ code: t.String(), message: t.String() })),
 });
 
@@ -254,6 +269,7 @@ const aiEvidenceDebugResponseSchema = t.Object({
 			role: t.Union([
 				t.Literal("recording"),
 				t.Literal("session_archive"),
+				t.Literal("voice"),
 				t.Literal("other"),
 			]),
 			kind: t.String({ minLength: 1 }),
@@ -785,7 +801,8 @@ export const createAiRoutes = (auth: ClerkAuthPlugin) =>
 				query: evidenceEventsQuerySchema,
 				detail: {
 					tags: ["ai"],
-					summary: "Lists recorded actions, requests and console output",
+					summary:
+						"Lists recorded actions, requests, console output and spoken lines",
 				},
 				response: {
 					200: evidenceEventsResponseSchema,

@@ -71,7 +71,7 @@ export function createJittleLampMcpServer(
 		"upload_artifact_file",
 		{
 			description:
-				"Upload local file bytes for an uploadId returned by start_manual_upload or start_upload. Requires an AI token with MCP access. Limit 60 MB. Keep the same active organisation, then call complete_upload. Never repeat an uncertain write without checking the artifact status.",
+				"Upload local file bytes for an uploadId returned by start_manual_upload or start_upload. Requires an AI token with MCP access. Limit 60 MB, or 10 MB for a voice. Keep the same active organisation, then call complete_upload. Never repeat an uncertain write without checking the artifact status.",
 			inputSchema: z.strictObject({
 				uploadId: z.string().regex(/^[A-Za-z0-9_-]+$/),
 				filePath: z
@@ -112,7 +112,7 @@ export function createJittleLampMcpServer(
 		{
 			title: "Upload an evidence ZIP from disk",
 			description:
-				"Upload an existing ZIP containing session.archive.json and recording.webm (or recording.mp4 from Jittle Lamp for Mac), up to 20 MB. Accepts the ZIP produced by jl-evidence.mjs --no-upload. Automation API tokens upload to their assigned organisation and may omit orgId. AI tokens require an explicit orgId and current create permission. The answer lists gaps: what the recording leaves out for the next reader. No share link is created; create_share_link separately requires a suitable AI token.",
+				"Upload an existing ZIP containing session.archive.json and recording.webm (or recording.mp4 from Jittle Lamp for Mac), up to 20 MB. It may also contain voice.webm, up to 10 MB, when session.archive.json has a voice field. Accepts the ZIP produced by jl-evidence.mjs --no-upload. Automation API tokens upload to their assigned organisation and may omit orgId. AI tokens require an explicit orgId and current create permission. The answer lists gaps: what the recording leaves out for the next reader. No share link is created; create_share_link separately requires a suitable AI token.",
 			inputSchema: z
 				.object({
 					zipPath: z

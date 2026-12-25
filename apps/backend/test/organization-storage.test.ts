@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { voiceArtifactMimeType } from "@jittle-lamp/shared";
+import { and, eq } from "drizzle-orm";
 import { SignJWT } from "jose";
 
 import { createApp } from "../src/app";
@@ -20,7 +21,10 @@ import {
 	ORGANIZATION_DAILY_UPLOAD_LIMIT_BYTES,
 	startOfUtcDay,
 } from "../src/services/daily-upload-quota";
-import { cleanupAbandonedEvidenceUploads } from "../src/services/evidence-maintenance";
+import {
+	cleanupAbandonedEvidenceUploads,
+	purgeExpiredDeletedEvidences,
+} from "../src/services/evidence-maintenance";
 import { recordStorageDailyUsage } from "../src/services/organization-storage";
 import { createStorageTransferWorker } from "../src/services/storage-transfer";
 import { ensureUserAndPersonalOrganization } from "../src/services/user-provisioning";
@@ -689,6 +693,87 @@ describe("organization storage", () => {
 		expect(
 			ctx.s3.bucket("jittle-lamp-default").get(copied?.s3Key ?? ""),
 		).toEqual(new TextEncoder().encode("private bytes"));
+	});
+
+	it("takes the voice along when evidence is copied, moved, transferred and deleted", async () => {
+		const ctx = await setup();
+		const created = await ctx.call("POST", `/orgs/${ctx.org.id}/storages`, {
+			body: ctx.storageInput("team-bucket"),
+		});
+		const storageId = created.json.id as string;
+		const { evidence } = await ctx.seedArtifact({
+			createdBy: ctx.admin.userId,
+			bucket: "jittle-lamp-default",
+			body: "the video",
+		});
+		const voiceBody = new TextEncoder().encode("the voice");
+		const voiceKey = `uploads/${ctx.org.id}/voice`;
+		ctx.s3.bucket("jittle-lamp-default").set(voiceKey, voiceBody);
+		await ctx.db.insert(evidenceArtifacts).values({
+			evidenceId: evidence.id,
+			kind: "attachment",
+			s3Key: voiceKey,
+			mimeType: voiceArtifactMimeType,
+			bytes: voiceBody.byteLength,
+			checksum: `sha256:${await sha256Hex("the voice")}`,
+			uploadStatus: "uploaded",
+		});
+		const voiceOf = async (evidenceId: string) => {
+			const voice = await ctx.db.query.evidenceArtifacts.findFirst({
+				where: and(
+					eq(evidenceArtifacts.evidenceId, evidenceId),
+					eq(evidenceArtifacts.kind, "attachment"),
+				),
+			});
+			if (!voice) throw new Error("The voice was left behind");
+			expect(voice).toMatchObject({
+				mimeType: voiceArtifactMimeType,
+				bytes: voiceBody.byteLength,
+				uploadStatus: "uploaded",
+			});
+			return voice;
+		};
+
+		await ctx.call("POST", `/orgs/${ctx.org.id}/storage/transfers`, {
+			body: { sourceStorageId: null, targetStorageId: storageId },
+		});
+		if (!ctx.transfers) throw new Error("Transfers unavailable");
+		await createStorageTransferWorker({
+			db: ctx.db,
+			transfers: ctx.transfers,
+		}).runOnce();
+		const transferred = await voiceOf(evidence.id);
+		expect(transferred.storageId).toBe(storageId);
+		expect(ctx.s3.bucket("team-bucket").get(transferred.s3Key)).toEqual(
+			voiceBody,
+		);
+
+		const target = { targetOrgId: ctx.admin.organizationId };
+		const fallback = ctx.s3.bucket("jittle-lamp-default");
+		const copy = await ctx.call("POST", `/evidences/${evidence.id}/copy`, {
+			body: target,
+		});
+		const copied = await voiceOf(copy.json.evidence.id);
+		expect(copied.storageId).toBeNull();
+		expect(fallback.get(copied.s3Key)).toEqual(voiceBody);
+
+		const move = await ctx.call("POST", `/evidences/${evidence.id}/move`, {
+			body: target,
+		});
+		expect(move.status).toBe(200);
+		const moved = await voiceOf(evidence.id);
+		expect(moved.storageId).toBeNull();
+		expect(fallback.get(moved.s3Key)).toEqual(voiceBody);
+
+		await ctx.db
+			.update(evidences)
+			.set({ deletedAt: Date.now() - 2, deletePurgesAt: Date.now() - 1 })
+			.where(eq(evidences.id, evidence.id));
+		expect(
+			await purgeExpiredDeletedEvidences(ctx.db, ctx.storageRegistry),
+		).toBe(1);
+		expect(fallback.has(moved.s3Key)).toBe(false);
+		expect(fallback.has(copied.s3Key)).toBe(true);
 	});
 
 	it("applies the daily upload limit only to the JittleLamp default storage", async () => {

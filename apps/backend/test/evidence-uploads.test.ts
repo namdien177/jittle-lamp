@@ -729,7 +729,7 @@ describe("evidence upload routes", () => {
 		await expectApiError(invalidZipResponse, {
 			code: "AUTOMATION_UPLOAD_ZIP_INVALID",
 			message:
-				"ZIP must contain exactly session.archive.json and one of recording.webm or recording.mp4 at the root",
+				"ZIP must contain exactly session.archive.json and one of recording.webm or recording.mp4 at the root, and optionally voice.webm",
 			status: 400,
 		});
 
@@ -863,7 +863,7 @@ describe("evidence upload routes", () => {
 		await expectApiError(bothRecordings, {
 			code: "AUTOMATION_UPLOAD_ZIP_INVALID",
 			message:
-				"ZIP must contain exactly session.archive.json and one of recording.webm or recording.mp4 at the root",
+				"ZIP must contain exactly session.archive.json and one of recording.webm or recording.mp4 at the root, and optionally voice.webm",
 			status: 400,
 		});
 

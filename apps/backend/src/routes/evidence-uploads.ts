@@ -1,4 +1,9 @@
 import { Buffer } from "node:buffer";
+import {
+	isVoiceArtifact,
+	maxVoiceUploadBytes,
+	voiceArtifactMimeType,
+} from "@jittle-lamp/shared";
 import { and, count, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import type { RuntimeConfig } from "../config/runtime";
@@ -80,6 +85,7 @@ const startDesktopSessionSyncBodySchema = t.Object({
 				t.Literal("recording"),
 				t.Literal("archive"),
 				t.Literal("playback"),
+				t.Literal("voice"),
 			]),
 			kind: t.Union(
 				evidenceArtifactKindSchema.options.map((value) => t.Literal(value)),
@@ -88,7 +94,7 @@ const startDesktopSessionSyncBodySchema = t.Object({
 			bytes: t.Number({ minimum: 0 }),
 			checksum: t.String({ minLength: 1 }),
 		}),
-		{ minItems: 2, maxItems: 3 },
+		{ minItems: 2, maxItems: 4 },
 	),
 });
 
@@ -100,7 +106,11 @@ const startManualUploadBodySchema = t.Object({
 	thumbnailMimeType: t.Optional(t.String({ minLength: 1 })),
 	artifacts: t.Array(
 		t.Object({
-			key: t.Union([t.Literal("recording"), t.Literal("archive")]),
+			key: t.Union([
+				t.Literal("recording"),
+				t.Literal("archive"),
+				t.Literal("voice"),
+			]),
 			kind: t.Union(
 				evidenceArtifactKindSchema.options.map((value) => t.Literal(value)),
 			),
@@ -108,7 +118,7 @@ const startManualUploadBodySchema = t.Object({
 			bytes: t.Number({ minimum: 0 }),
 			checksum: t.String({ minLength: 1 }),
 		}),
-		{ minItems: 2, maxItems: 2 },
+		{ minItems: 2, maxItems: 3 },
 	),
 });
 
@@ -303,6 +313,64 @@ const UPLOAD_SESSION_TTL_MS = 5 * 60 * 1000;
 const sumDeclaredBytes = (artifacts: ReadonlyArray<{ bytes: number }>) =>
 	artifacts.reduce((total, artifact) => total + Math.trunc(artifact.bytes), 0);
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
+const VIDEO_TOO_LARGE_MESSAGE = "Video files must be 60 MB or smaller";
+const VOICE_TOO_LARGE_MESSAGE = `Voice files must be ${maxVoiceUploadBytes / (1024 * 1024)} MB or smaller`;
+
+type UploadRefusal = { status: 400 | 413; code: string; message: string };
+
+type DeclaredArtifact = {
+	key: string;
+	kind: string;
+	mimeType: string;
+	bytes: number;
+};
+
+/** Why the files of a new upload cannot be stored, or null when they can. */
+const findUploadRefusal = (
+	artifacts: ReadonlyArray<DeclaredArtifact>,
+): UploadRefusal | null => {
+	const keys = new Set(artifacts.map((artifact) => artifact.key));
+	if (keys.size !== artifacts.length) {
+		return {
+			status: 400,
+			code: "UPLOAD_ARTIFACT_DUPLICATED",
+			message: "Send each file only once",
+		};
+	}
+	const voice = artifacts.find((artifact) => artifact.key === "voice");
+	// Most recordings have no voice.
+	if (!voice) return null;
+	// Readers recognise the voice by its kind and type, not by the key it was uploaded with.
+	if (!isVoiceArtifact(voice)) {
+		return {
+			status: 400,
+			code: "VOICE_ARTIFACT_INVALID",
+			message: `The voice must be an attachment of type "${voiceArtifactMimeType}"`,
+		};
+	}
+	if (voice.bytes > maxVoiceUploadBytes) {
+		return {
+			status: 413,
+			code: "VOICE_UPLOAD_TOO_LARGE",
+			message: VOICE_TOO_LARGE_MESSAGE,
+		};
+	}
+	return null;
+};
+
+const uploadLimitOf = (artifact: { kind: string; mimeType: string }) => {
+	if (artifact.kind === "recording") {
+		return { bytes: MAX_VIDEO_UPLOAD_BYTES, message: VIDEO_TOO_LARGE_MESSAGE };
+	}
+	if (isVoiceArtifact(artifact)) {
+		return { bytes: maxVoiceUploadBytes, message: VOICE_TOO_LARGE_MESSAGE };
+	}
+	return {
+		bytes: MAX_UPLOAD_BYTES,
+		message: `Upload exceeds maximum allowed size of ${MAX_UPLOAD_BYTES} bytes`,
+	};
+};
+
 const DEFAULT_EVIDENCE_PAGE_SIZE = 24;
 const MAX_EVIDENCE_PAGE_SIZE = 100;
 const defaultEvidenceTags = [
@@ -558,13 +626,14 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 						detail: {
 							tags: ["evidences"],
 							summary:
-								"Starts a desktop recording session sync with separate recording and archive artifacts",
+								"Starts a desktop recording session sync with separate recording, archive and optional voice artifacts",
 						},
 						response: {
 							200: startDesktopSessionSyncResponseSchema,
 							400: apiErrorSchema,
 							401: apiErrorSchema,
 							403: apiErrorSchema,
+							413: apiErrorSchema,
 							429: apiErrorSchema,
 							500: apiErrorSchema,
 							503: apiErrorSchema,
@@ -651,8 +720,18 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							return createApiError(
 								requestId,
 								"VIDEO_UPLOAD_TOO_LARGE",
-								"Video files must be 60 MB or smaller",
+								VIDEO_TOO_LARGE_MESSAGE,
 								413,
+							);
+						}
+						const refusal = findUploadRefusal(body.artifacts);
+						if (refusal) {
+							set.status = refusal.status;
+							return createApiError(
+								requestId,
+								refusal.code,
+								refusal.message,
+								refusal.status,
 							);
 						}
 
@@ -1063,7 +1142,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 						detail: {
 							tags: ["evidences"],
 							summary:
-								"Starts a manual evidence upload with recording and generated archive artifacts",
+								"Starts a manual evidence upload with recording, archive and optional voice artifacts",
 						},
 						response: {
 							200: startDesktopSessionSyncResponseSchema,
@@ -1135,11 +1214,16 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 						);
 						const hasRequiredArtifacts =
 							artifactKeys.has("recording") && artifactKeys.has("archive");
-						const hasValidKinds = body.artifacts.every((artifact) =>
-							artifact.key === "recording"
-								? artifact.kind === "recording"
-								: artifact.kind === "network-log",
-						);
+						const hasValidKinds = body.artifacts.every((artifact) => {
+							if (artifact.key === "recording") {
+								return artifact.kind === "recording";
+							}
+							if (artifact.key === "archive") {
+								return artifact.kind === "network-log";
+							}
+							// The voice has its own check below, with its own message.
+							return true;
+						});
 						if (!hasRequiredArtifacts || !hasValidKinds) {
 							set.status = 400;
 							return createApiError(
@@ -1160,8 +1244,18 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							return createApiError(
 								requestId,
 								"VIDEO_UPLOAD_TOO_LARGE",
-								"Video files must be 60 MB or smaller",
+								VIDEO_TOO_LARGE_MESSAGE,
 								413,
+							);
+						}
+						const refusal = findUploadRefusal(body.artifacts);
+						if (refusal) {
+							set.status = refusal.status;
+							return createApiError(
+								requestId,
+								refusal.code,
+								refusal.message,
+								refusal.status,
 							);
 						}
 
@@ -2376,16 +2470,11 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 							);
 						}
 
-						const maximumBytes =
-							artifact.kind === "recording"
-								? MAX_VIDEO_UPLOAD_BYTES
-								: MAX_UPLOAD_BYTES;
+						const limit = uploadLimitOf(artifact);
 						const tooLargeResponse = createApiError(
 							requestId,
 							"UPLOAD_TOO_LARGE",
-							artifact.kind === "recording"
-								? "Video files must be 60 MB or smaller"
-								: `Upload exceeds maximum allowed size of ${MAX_UPLOAD_BYTES} bytes`,
+							limit.message,
 							413,
 						);
 
@@ -2393,13 +2482,13 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 						const contentLength = contentLengthHeader
 							? Number.parseInt(contentLengthHeader, 10)
 							: null;
-						if (contentLength !== null && contentLength > maximumBytes) {
+						if (contentLength !== null && contentLength > limit.bytes) {
 							set.status = 413;
 							return tooLargeResponse;
 						}
 
 						const payload = await request.arrayBuffer();
-						if (payload.byteLength > maximumBytes) {
+						if (payload.byteLength > limit.bytes) {
 							set.status = 413;
 							return tooLargeResponse;
 						}

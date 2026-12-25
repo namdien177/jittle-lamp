@@ -1,10 +1,14 @@
 import { Buffer } from "node:buffer";
 import {
+	findVoiceProblem,
 	isRecordingArtifactKind,
+	maxVoiceUploadBytes,
 	recordingArtifactMimeTypes,
 	recordingFileNames,
 	safeParseSessionArchiveJson,
 	sessionArchiveFileName,
+	voiceArtifactMimeType,
+	voiceFileName,
 } from "@jittle-lamp/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
@@ -14,6 +18,7 @@ import {
 	evidenceArtifacts,
 	evidences,
 } from "../db/schema";
+import { createUuidV7 } from "../db/uuid";
 import {
 	apiErrorSchema,
 	createApiError,
@@ -194,6 +199,20 @@ const sha256HexToBase64 = (hex: string): string => {
 	return Buffer.from(bytes).toString("base64");
 };
 
+type ZipFile = {
+	kind: "recording" | "network-log" | "attachment";
+	name: string;
+	mimeType: string;
+	body: Uint8Array;
+};
+
+const describeStoredFile = async (file: ZipFile) => ({
+	...file,
+	id: createUuidV7(),
+	bytes: file.body.byteLength,
+	sha256: await encodeSha256Hex(file.body),
+});
+
 const validateAutomationZip = (zipBytes: Uint8Array) => {
 	let files: Record<string, Uint8Array>;
 	let fileNames: string[];
@@ -201,7 +220,9 @@ const validateAutomationZip = (zipBytes: Uint8Array) => {
 		const unzipped = unzipBounded(zipBytes, {
 			maxUncompressedBytes: MAX_EVIDENCE_ZIP_UNCOMPRESSED_BYTES,
 			include: (name) =>
-				isRecordingArtifactKind(name) || name === sessionArchiveFileName,
+				isRecordingArtifactKind(name) ||
+				name === sessionArchiveFileName ||
+				name === voiceFileName,
 		});
 		files = unzipped.files;
 		fileNames = [...unzipped.names].sort();
@@ -222,14 +243,15 @@ const validateAutomationZip = (zipBytes: Uint8Array) => {
 
 	// The extension and runner bundle recording.webm; the macOS app bundles recording.mp4.
 	const recordingFileName = fileNames.find(isRecordingArtifactKind);
+	const expectedFileCount = fileNames.includes(voiceFileName) ? 3 : 2;
 	if (
-		fileNames.length !== 2 ||
+		fileNames.length !== expectedFileCount ||
 		!fileNames.includes(sessionArchiveFileName) ||
 		!recordingFileName
 	) {
 		return {
 			ok: false as const,
-			message: `ZIP must contain exactly ${sessionArchiveFileName} and one of ${recordingFileNames.join(" or ")} at the root`,
+			message: `ZIP must contain exactly ${sessionArchiveFileName} and one of ${recordingFileNames.join(" or ")} at the root, and optionally ${voiceFileName}`,
 		};
 	}
 
@@ -245,6 +267,22 @@ const validateAutomationZip = (zipBytes: Uint8Array) => {
 		return {
 			ok: false as const,
 			message: `${recordingFileName} must not be empty`,
+		};
+	}
+
+	const voice = files[voiceFileName] ?? null;
+	if (voice?.byteLength === 0) {
+		return {
+			ok: false as const,
+			message: `${voiceFileName} must not be empty`,
+		};
+	}
+	if (voice && voice.byteLength > maxVoiceUploadBytes) {
+		return {
+			ok: false as const,
+			status: 413 as const,
+			code: "AUTOMATION_UPLOAD_TOO_LARGE",
+			message: `${voiceFileName} must be ${maxVoiceUploadBytes / (1024 * 1024)} MB or smaller`,
 		};
 	}
 
@@ -269,13 +307,50 @@ const validateAutomationZip = (zipBytes: Uint8Array) => {
 		};
 	}
 
-	return {
-		ok: true as const,
-		archive: parsedArchive.data,
-		archiveJson,
-		recording,
-		recordingMimeType: recordingArtifactMimeTypes[recordingFileName],
-	};
+	// Most archives have no voice; looking for the word first saves reading them twice.
+	const archiveText = Buffer.from(archiveJson);
+	const voiceProblem =
+		!parsedArchive.data.voice && archiveText.includes('"voice"')
+			? findVoiceProblem(archiveText.toString("utf8"))
+			: null;
+	if (voiceProblem) {
+		return {
+			ok: false as const,
+			message: `Invalid voice in ${sessionArchiveFileName}: ${voiceProblem}`,
+		};
+	}
+
+	// Players need the archive to know where on the video the voice starts.
+	if (voice && !parsedArchive.data.voice) {
+		return {
+			ok: false as const,
+			message: `${voiceFileName} needs a voice field in ${sessionArchiveFileName}`,
+		};
+	}
+
+	const zipFiles: ZipFile[] = [
+		{
+			kind: "recording",
+			name: "recording",
+			mimeType: recordingArtifactMimeTypes[recordingFileName],
+			body: recording,
+		},
+		{
+			kind: "network-log",
+			name: "archive",
+			mimeType: "application/json",
+			body: archiveJson,
+		},
+	];
+	if (voice) {
+		zipFiles.push({
+			kind: "attachment",
+			name: "voice",
+			mimeType: voiceArtifactMimeType,
+			body: voice,
+		});
+	}
+	return { ok: true as const, archive: parsedArchive.data, files: zipFiles };
 };
 
 export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
@@ -608,8 +683,9 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 					);
 				}
 
-				const archiveChecksum = await encodeSha256Hex(validated.archiveJson);
-				const recordingChecksum = await encodeSha256Hex(validated.recording);
+				const files = await Promise.all(
+					validated.files.map(describeStoredFile),
+				);
 				const now = Date.now();
 				const title = query.title?.trim() || validated.archive.name;
 				const sourceExternalId =
@@ -648,8 +724,10 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 					await assertDailyUploadQuota(tx, {
 						orgId: evidence.orgId,
 						storageId: writeTarget.storageId,
-						additionalBytes:
-							validated.recording.byteLength + validated.archiveJson.byteLength,
+						additionalBytes: files.reduce(
+							(total, file) => total + file.bytes,
+							0,
+						),
 						now,
 					});
 
@@ -681,49 +759,25 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 							},
 						});
 
-					const [recordingArtifact, archiveArtifact] = await tx
-						.insert(evidenceArtifacts)
-						.values([
-							{
-								evidenceId: evidence.id,
-								kind: "recording",
-								s3Key: `uploads/${apiToken.orgId}/${evidence.id}/automation-recording-${crypto.randomUUID()}`,
-								storageId: writeTarget.storageId,
-								mimeType: validated.recordingMimeType,
-								bytes: validated.recording.byteLength,
-								checksum: `sha256:${recordingChecksum}`,
-								uploadStatus: "uploading",
-								updatedAt: now,
-							},
-							{
-								evidenceId: evidence.id,
-								kind: "network-log",
-								s3Key: `uploads/${apiToken.orgId}/${evidence.id}/automation-archive-${crypto.randomUUID()}`,
-								storageId: writeTarget.storageId,
-								mimeType: "application/json",
-								bytes: validated.archiveJson.byteLength,
-								checksum: `sha256:${archiveChecksum}`,
-								uploadStatus: "uploading",
-								updatedAt: now,
-							},
-						])
-						.returning({
-							id: evidenceArtifacts.id,
-							kind: evidenceArtifacts.kind,
-							s3Key: evidenceArtifacts.s3Key,
-							mimeType: evidenceArtifacts.mimeType,
-							bytes: evidenceArtifacts.bytes,
-							checksum: evidenceArtifacts.checksum,
-						});
-
-					if (!recordingArtifact || !archiveArtifact) {
-						throw new Error("Failed to create automation evidence artifacts");
-					}
-
-					return {
-						evidence,
-						artifacts: [recordingArtifact, archiveArtifact],
-					};
+					const stored = files.map((file) => ({
+						...file,
+						s3Key: `uploads/${apiToken.orgId}/${evidence.id}/automation-${file.name}-${crypto.randomUUID()}`,
+					}));
+					await tx.insert(evidenceArtifacts).values(
+						stored.map((file) => ({
+							id: file.id,
+							evidenceId: evidence.id,
+							kind: file.kind,
+							s3Key: file.s3Key,
+							storageId: writeTarget.storageId,
+							mimeType: file.mimeType,
+							bytes: file.bytes,
+							checksum: `sha256:${file.sha256}`,
+							uploadStatus: "uploading" as const,
+							updatedAt: now,
+						})),
+					);
+					return { evidence, files: stored };
 				});
 				const created = await transaction.catch(catchDailyQuotaExceeded);
 				if (created instanceof DailyUploadQuotaExceededError) {
@@ -731,30 +785,16 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 					return createDailyQuotaExceededError(requestId, created);
 				}
 
-				const recordingArtifact = created.artifacts.find(
-					(artifact) => artifact.kind === "recording",
+				await Promise.all(
+					created.files.map((file) =>
+						writeTarget.storage.putObject({
+							key: file.s3Key,
+							body: file.body,
+							contentType: file.mimeType,
+							checksumSha256: sha256HexToBase64(file.sha256),
+						}),
+					),
 				);
-				const archiveArtifact = created.artifacts.find(
-					(artifact) => artifact.kind === "network-log",
-				);
-				if (!recordingArtifact || !archiveArtifact) {
-					throw new Error("Automation evidence artifacts were not created");
-				}
-
-				await Promise.all([
-					writeTarget.storage.putObject({
-						key: recordingArtifact.s3Key,
-						body: validated.recording,
-						contentType: validated.recordingMimeType,
-						checksumSha256: sha256HexToBase64(recordingChecksum),
-					}),
-					writeTarget.storage.putObject({
-						key: archiveArtifact.s3Key,
-						body: validated.archiveJson,
-						contentType: "application/json",
-						checksumSha256: sha256HexToBase64(archiveChecksum),
-					}),
-				]);
 
 				await db
 					.update(evidenceArtifacts)
@@ -788,12 +828,12 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 						title,
 						sourceExternalId,
 					},
-					artifacts: created.artifacts.map((artifact) => ({
-						id: artifact.id,
-						kind: artifact.kind,
-						mimeType: artifact.mimeType,
-						bytes: artifact.bytes,
-						checksum: artifact.checksum,
+					artifacts: created.files.map((file) => ({
+						id: file.id,
+						kind: file.kind,
+						mimeType: file.mimeType,
+						bytes: file.bytes,
+						checksum: `sha256:${file.sha256}`,
 					})),
 					limits: {
 						maxZipBytes: MAX_AUTOMATION_ZIP_BYTES,

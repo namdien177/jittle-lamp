@@ -183,13 +183,17 @@ export const createArchiveCompactor = (input: {
 			raw && typeof raw === "object"
 				? (raw as { schemaVersion?: unknown }).schemaVersion
 				: undefined;
+		const compacted = compactSessionArchive(archive);
 		const body = new TextEncoder().encode(
-			serializeLikeOriginal(compactSessionArchive(archive), originalVersion),
+			serializeLikeOriginal(compacted, originalVersion),
 		);
 		const digest = sha256(body).digest();
+		// A short secret and its mask have the same length.
+		const hidesSpokenSecrets =
+			JSON.stringify(compacted.voice) !== JSON.stringify(archive.voice);
 
 		// The rewrite only pays off when it is smaller; storage gzips it either way.
-		if (body.byteLength < original.byteLength) {
+		if (hidesSpokenSecrets || body.byteLength < original.byteLength) {
 			await storage.putObject({
 				key: artifact.s3Key,
 				body,

@@ -1,4 +1,5 @@
 import {
+	isVoiceArtifact,
 	type SessionArchive,
 	safeParseSessionArchiveJson,
 } from "@jittle-lamp/shared";
@@ -153,10 +154,11 @@ export type AiEvidenceArtifact = Awaited<
 
 export const classifyArtifactRole = (
 	artifact: Pick<AiEvidenceArtifact, "kind" | "mimeType" | "s3Key">,
-): "recording" | "session_archive" | "other" => {
+): "recording" | "session_archive" | "voice" | "other" => {
 	if (artifact.kind === "recording") {
 		return "recording";
 	}
+	if (isVoiceArtifact(artifact)) return "voice";
 	if (
 		artifact.s3Key.includes("/archive-") ||
 		(artifact.kind === "network-log" &&

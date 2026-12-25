@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import type { SessionArchive } from "@jittle-lamp/shared";
+import type { ArchiveVoice, SessionArchive } from "@jittle-lamp/shared";
 import { and, eq } from "drizzle-orm";
 import { zipSync } from "fflate";
 
@@ -327,8 +327,12 @@ describe("AI evidence context", () => {
 			}),
 		);
 
-	const upload = async (archive: SessionArchive) => {
+	const upload = async (
+		archive: SessionArchive,
+		extraFiles: Record<string, Uint8Array> = {},
+	) => {
 		const zip = zipSync({
+			...extraFiles,
 			"session.archive.json": new TextEncoder().encode(JSON.stringify(archive)),
 			"recording.webm": Uint8Array.from([1, 2, 3, 4]),
 		});
@@ -506,6 +510,7 @@ describe("AI evidence context", () => {
 					},
 				],
 				notes: ["Environment: local. Role: centre admin. Build: abc123."],
+				voice: null,
 				gaps: [],
 			});
 			expect(debug.tags).toEqual([{ id: tag.id, name: "Regression" }]);
@@ -709,6 +714,131 @@ describe("AI evidence context", () => {
 			expect(await response.json()).toMatchObject({
 				error: { code: "EVIDENCE_EVENT_NOT_FOUND" },
 			});
+		});
+	});
+
+	describe("voice", () => {
+		const voice: ArchiveVoice = {
+			mimeType: "audio/webm",
+			startOffsetMs: 0,
+			durationMs: 40_000,
+			language: "en-SG",
+			levels: [],
+			lines: [
+				{
+					id: "agent-run-voice:voice:000000",
+					startMs: 24_500,
+					endMs: 26_000,
+					text: "I save it without a capacity",
+				},
+				{
+					id: "agent-run-voice:voice:000001",
+					startMs: 31_000,
+					endMs: 33_000,
+					text: "Nothing tells me what went wrong",
+				},
+			],
+		};
+		const read = async (path: string) => {
+			const response = await call(path, { token: account.readOnlyToken });
+			expect(response.status).toBe(200);
+			return response.json();
+		};
+		let spokenId = "";
+
+		beforeAll(async () => {
+			const uploaded = await upload(
+				{ ...fullArchive, sessionId: "agent-run-voice", voice },
+				{ "voice.webm": Uint8Array.from([1, 2, 3]) },
+			);
+			spokenId = uploaded.evidence.id;
+			expect(uploaded.gaps).toEqual([]);
+		});
+
+		it("is in the outline, with the file it was said in", async () => {
+			const debug = await read(`/ai/evidences/${spokenId}/debug`);
+			expect(debug.recording.voice).toEqual({
+				language: "en-SG",
+				durationMs: 40_000,
+				lines: [
+					{
+						eventId: "agent-run-voice:voice:000000",
+						time: "0:24",
+						offsetMs: 24_500,
+						text: "I save it without a capacity",
+					},
+					{
+						eventId: "agent-run-voice:voice:000001",
+						time: "0:31",
+						offsetMs: 31_000,
+						text: "Nothing tells me what went wrong",
+					},
+				],
+			});
+			expect(
+				debug.artifacts.map((artifact: { role: string }) => artifact.role),
+			).toContainValues(["recording", "session_archive", "voice"]);
+			expect(debug.debug.recommendedArtifactRole).toBe("session_archive");
+		});
+
+		it.each([
+			["section=voice", ["voice:000000", "voice:000001"]],
+			["q=WITHOUT A capacity", ["voice:000000"]],
+			// Said while the class was being saved.
+			["section=voice&stepId=save", ["voice:000000"]],
+			["section=voice&fromMs=30000", ["voice:000001"]],
+			["section=voice&problems=true", []],
+			// What the recording calls its own fields is not something anybody said.
+			["section=voice&q=durationMs", []],
+		])("is found by %s", async (query, expected) => {
+			const page: EventPage = await read(
+				`/ai/evidences/${spokenId}/events?${query}`,
+			);
+			expect(idsOf(page)).toEqual(
+				expected.map((id) => `agent-run-voice:${id}`),
+			);
+		});
+
+		it("opens as a single event", async () => {
+			const { event } = await read(
+				`/ai/evidences/${spokenId}/events/agent-run-voice:voice:000001`,
+			);
+			expect(event).toMatchObject({
+				section: "voice",
+				kind: "voice",
+				time: "0:31",
+				severity: "info",
+				label: "Nothing tells me what went wrong",
+				payload: {
+					text: "Nothing tells me what went wrong",
+					durationMs: 2_000,
+				},
+			});
+		});
+
+		it("is cut to 200 lines in the outline and whole in the events", async () => {
+			const uploaded = await upload({
+				...fullArchive,
+				sessionId: "agent-run-talkative",
+				voice: {
+					...voice,
+					language: null,
+					lines: Array.from({ length: 201 }, (_, index) => ({
+						id: `line-${index}`,
+						startMs: index * 100,
+						endMs: index * 100 + 90,
+						text: `Line ${index}`,
+					})),
+				},
+			});
+			const { id } = uploaded.evidence;
+			const debug = await read(`/ai/evidences/${id}/debug`);
+			expect(debug.recording.voice.language).toBeNull();
+			expect(debug.recording.voice.lines).toHaveLength(200);
+			const page: EventPage = await read(
+				`/ai/evidences/${id}/events?section=voice`,
+			);
+			expect(page.total).toBe(201);
 		});
 	});
 
