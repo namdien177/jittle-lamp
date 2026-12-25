@@ -1496,10 +1496,9 @@ describe("recording a voice", () => {
   test("records only once the page has the width it keeps beside the transcript", async () => {
     await saveSettings(settings);
     // The page is squeezed for a moment while the panel slides in.
-    chromeHarness.setTabWidths([...Array<number>(8).fill(1440), 1380, 1300, 1220, 1140, 1054]);
+    chromeHarness.setPanelSlide([1440, 1440, 1440, 1380, 1300, 1220, 1140, 1054]);
 
-    await chromeHarness.dispatchRuntimeMessage({ type: "jl/popup-start-recording", openTranscript: true }, pageSender);
-    await waitForRuntimeMessage("jl/offscreen-start-recording");
+    await request({ type: "jl/popup-start-recording", openTranscript: true });
 
     expect(chromeHarness.tabWidthAtRecordingStart()).toBe(1054);
   });
@@ -1750,9 +1749,13 @@ function createChromeHarness() {
   const setupWindows: Array<{ windowId: number; url: string }> = [];
   const focusedWindows: number[] = [];
   const openedPanels: Array<{ windowId?: number }> = [];
-  // What the page measures each time somebody asks; the last one stays.
-  let tabWidths: number[] = [];
+  let panelOpenedAt = 0;
+  let panelSlide: number[] = [];
   let widthAtRecordingStart: number | undefined;
+  const tabWidthNow = (): number | undefined => {
+    const step = Math.floor((Date.now() - panelOpenedAt) / 50);
+    return panelSlide[Math.min(step, panelSlide.length - 1)];
+  };
   let offscreenRecorderStopResponse: unknown = {
     ok: true,
     recordingBytes: 128
@@ -1812,7 +1815,7 @@ function createChromeHarness() {
         }
 
         if (hasMessageType(message, "jl/offscreen-start-recording")) {
-          widthAtRecordingStart = tabWidths[0];
+          widthAtRecordingStart = tabWidthNow();
           return offscreenStartResponse;
         }
 
@@ -1844,6 +1847,7 @@ function createChromeHarness() {
     sidePanel: {
       async open(input: { windowId?: number }): Promise<void> {
         openedPanels.push(input);
+        panelOpenedAt = Date.now();
       }
     },
     debugger: debuggerApi,
@@ -1865,7 +1869,7 @@ function createChromeHarness() {
           throw new Error(`Unknown tab ${tabId}`);
         }
 
-        const width = tabWidths.length > 1 ? tabWidths.shift() : tabWidths[0];
+        const width = tabWidthNow();
         return { ...tab, ...(width === undefined ? {} : { width }) };
       },
       async create(): Promise<void> {},
@@ -2075,25 +2079,14 @@ function createChromeHarness() {
           }
         }
 
+        // Waits for a promised answer however long it takes, so no work is left for the next test.
         queueMicrotask(() => {
           if (!pendingAsyncResponse && !settled) {
             settled = true;
             resolve({
               responded: false
             });
-            return;
           }
-
-          setTimeout(() => {
-            if (settled) {
-              return;
-            }
-
-            settled = true;
-            resolve({
-              responded: false
-            });
-          }, 25);
         });
       });
     },
@@ -2125,8 +2118,9 @@ function createChromeHarness() {
     setupWindows,
     focusedWindows,
     openedPanels,
-    setTabWidths(widths: number[]): void {
-      tabWidths = [...widths];
+    /** The page's widths from the moment the transcript opens, 50 ms each. The last one stays. */
+    setPanelSlide(widths: number[]): void {
+      panelSlide = widths;
     },
     tabWidthAtRecordingStart: () => widthAtRecordingStart,
     permissions: {
@@ -2160,7 +2154,7 @@ function createChromeHarness() {
       setupWindows.length = 0;
       focusedWindows.length = 0;
       openedPanels.length = 0;
-      tabWidths = [];
+      panelSlide = [];
       networkPermissionGranted = true;
       nextPermissionRequestResult = true;
       nextTabMessageError = null;
