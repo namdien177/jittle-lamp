@@ -44,8 +44,44 @@ export function deriveAnchorMs(archive: SessionArchive): number {
   return earliest === Infinity ? 0 : earliest;
 }
 
-export function buildTimeline(archive: SessionArchive): TimelineItem[] {
+type Pause = { startMs: number; endMs: number };
+
+/**
+ * When the browser extension did not record, on the clock on the wall. Its video leaves these
+ * stretches out. The test runner also writes "paused", for a person who takes over, but its video
+ * goes on.
+ */
+function findPauses(archive: SessionArchive): Pause[] {
+  if (archive.recorder.kind !== "browser-extension") return [];
+  const pauses: Pause[] = [];
+  let pausedAtMs: number | null = null;
+  for (const { at, payload } of archive.sections.actions) {
+    if (payload.kind !== "lifecycle") continue;
+    if (payload.phase === "paused") {
+      pausedAtMs ??= Date.parse(at);
+      continue;
+    }
+    if (pausedAtMs !== null) pauses.push({ startMs: pausedAtMs, endMs: Date.parse(at) });
+    pausedAtMs = null;
+  }
+  return pauses;
+}
+
+/** Turns a time on the wall into a place on the video. */
+function createVideoClock(archive: SessionArchive) {
   const anchorMs = deriveAnchorMs(archive);
+  const pauses = findPauses(archive);
+  return {
+    offsetOf(at: string): number {
+      const atMs = Date.parse(at);
+      const pausedMs = pauses.reduce((sum, pause) => sum + Math.max(0, Math.min(atMs, pause.endMs) - pause.startMs), 0);
+      return atMs - anchorMs - pausedMs;
+    }
+  };
+}
+
+export function buildTimeline(archive: SessionArchive): TimelineItem[] {
+  const clock = createVideoClock(archive);
   const tabLabels = buildArchiveTabLabels(archive);
   const shouldShowTabLabels = tabLabels.size > 1;
 
@@ -56,7 +92,7 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
 
       return {
         id: entry.id,
-        offsetMs: new Date(entry.at).getTime() - anchorMs,
+        offsetMs: clock.offsetOf(entry.at),
         seq: entry.seq,
         at: entry.at,
         kind: entry.payload.kind,
@@ -73,7 +109,7 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
 
       return {
         id: entry.id,
-        offsetMs: new Date(entry.at).getTime() - anchorMs,
+        offsetMs: clock.offsetOf(entry.at),
         seq: entry.seq,
         at: entry.at,
         kind: "console" as const,
@@ -90,7 +126,7 @@ export function buildTimeline(archive: SessionArchive): TimelineItem[] {
 
       return {
         id: entry.id,
-        offsetMs: new Date(entry.at).getTime() - anchorMs,
+        offsetMs: clock.offsetOf(entry.at),
         seq: entry.seq,
         at: entry.at,
         kind: "network" as const,
