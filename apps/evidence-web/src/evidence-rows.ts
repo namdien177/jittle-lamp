@@ -26,9 +26,10 @@ function matchesText(item: TimelineItem, query: string): boolean {
   return item.label.toLowerCase().includes(query);
 }
 
-/** Activity holds everything; Requests and Console hold their own part of it. */
+/** Activity holds everything; the other tabs hold their own part of it. */
 function itemsOfTab(timeline: readonly TimelineItem[], filter: StreamFilter): TimelineItem[] {
   const query = filter.query.trim().toLowerCase();
+  if (filter.tab === "transcript") return timeline.filter((item) => item.section === "voice" && matchesText(item, query));
   if (filter.tab === "network") return filterSectionTimeline(timeline, "network", filter.subtype, filter.query);
   if (filter.tab === "console") return filterSectionTimeline(timeline, "console").filter((item) => matchesText(item, query));
 
@@ -81,6 +82,7 @@ function toRow(item: StreamItem, selectedIds: ReadonlySet<string>): ViewerModalR
     ...(item.mergedRangeText === undefined ? {} : { mergedRange: item.mergedRangeText })
   };
   if (payload.kind === "interaction") return { ...row, actionType: payload.type };
+  if (payload.kind === "voice") return { ...row, durationMs: payload.durationMs };
   if (payload.kind !== "network") return row;
   return {
     ...row,
@@ -103,7 +105,8 @@ export function buildViewerRows(input: {
   const found = itemsOfTab(input.timeline, filter);
   const inStep = filter.stepId === null ? found : filterTimelineByStep(found, input.steps, filter.stepId);
   const rows = applyMergeGroups(inStep, input.mergeGroups).map((item) => toRow(item, input.selectedIds));
-  if (!filter.problemsOnly) return rows;
+  // Words are never a problem, so that filter is not offered on the transcript.
+  if (!filter.problemsOnly || filter.tab === "transcript") return rows;
   if (filter.tab === "activity") return keepProblemsWithCause(rows);
   return rows.filter((row) => row.severity === "error" || row.severity === "warn");
 }

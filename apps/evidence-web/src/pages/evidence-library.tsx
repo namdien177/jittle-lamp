@@ -197,14 +197,15 @@ export function EvidenceLibraryPage(): React.JSX.Element {
 
   useListKeys({ listRef: scrollRef, onToggle: toggle, onSearch: () => searchRef.current?.focus(), onClearSelection: clearSelection });
 
-  const download = (recording: ApiEvidenceSummary): Promise<void> =>
+  const download = (recording: ApiEvidenceSummary): Promise<{ hasAllFiles: boolean }> =>
     downloadEvidenceAsZip({ getToken, evidenceId: recording.id, orgId: recording.orgId, title: recording.title });
 
   const downloadOne = async (recording: ApiEvidenceSummary): Promise<void> => {
     setDownloadingId(recording.id);
     try {
-      await download(recording);
-      toast.success("Downloaded", `${recording.title} is in your downloads folder.`);
+      const { hasAllFiles } = await download(recording);
+      if (hasAllFiles) toast.success("Downloaded", `${recording.title} is in your downloads folder.`);
+      if (!hasAllFiles) toast.error("Downloaded without the voice", `The voice of ${recording.title} could not be loaded.`);
     } catch (error) {
       toast.error("Could not download the recording", reasonOf(error));
     } finally {
@@ -215,8 +216,13 @@ export function EvidenceLibraryPage(): React.JSX.Element {
   const downloadSelected = async (): Promise<void> => {
     setDownloadingMany(true);
     try {
-      for (const recording of selected) await download(recording);
+      let withoutVoice = 0;
+      for (const recording of selected) {
+        const { hasAllFiles } = await download(recording);
+        if (!hasAllFiles) withoutVoice += 1;
+      }
       toast.success("Downloaded", `${selected.length} ZIP files are in your downloads folder.`);
+      if (withoutVoice > 0) toast.error("Some voices are missing", `${withoutVoice} of the ZIP files are without their voice, because it could not be loaded.`);
     } catch (error) {
       toast.error("Could not download every recording", reasonOf(error));
     } finally {

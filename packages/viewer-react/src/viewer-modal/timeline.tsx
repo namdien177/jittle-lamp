@@ -3,8 +3,11 @@ import type * as React from "react";
 import { Bookmark, MessageSquare } from "lucide-react";
 import { timelineLanes, type ReviewProblem, type TimelineLane, type TimelineLaneMark } from "@jittle-lamp/viewer-core";
 
+import { voiceCaptionAt } from "@jittle-lamp/shared";
+
 import { formatClock } from "./format";
 import { pct, stepAtTime, type StepSegment } from "./seek-bar";
+import { VoiceStrip, hasVoiceStrip, type TimelineVoice } from "./voice-strip";
 
 // The recording at a glance, under the video. Problems and comments are pins above the rail, the
 // rail shows progress and step results, and the marks below it show when the user acted and how
@@ -25,6 +28,8 @@ type TimelineProps = {
   comments: readonly TimelineComment[] | undefined;
   activeStepId?: string | null | undefined;
   lanesOpen: boolean;
+  /** Undefined for a recording without a voice. */
+  voice?: TimelineVoice | undefined;
   onSeekTo: (seconds: number) => void;
   onProblemOpen?: ((problem: ReviewProblem) => void) | undefined;
 };
@@ -59,10 +64,13 @@ export function marksNear(marks: readonly TimelineLaneMark[], seconds: number, w
     else high = middle;
   }
   const near: TimelineLaneMark[] = [];
-  for (let index = low; index < marks.length && marks[index]!.offsetMs <= to; index += 1) near.push(marks[index]!);
+  for (let index = low; index < marks.length && marks[index]!.offsetMs <= to; index += 1) {
+    // The readout says the whole line of that moment, not only where one starts.
+    if (marks[index]!.lane !== "voice") near.push(marks[index]!);
+  }
   const rank = { error: 0, warn: 1, info: 2, debug: 3 } as const;
   // Between equals, what the user did explains more than a request.
-  const lane = { actions: 0, markers: 1, console: 2, network: 3 } as const;
+  const lane = { actions: 0, markers: 1, console: 2, network: 3, voice: 4 } as const;
   return near
     .sort((a, b) => rank[a.severity] - rank[b.severity] || lane[a.lane] - lane[b.lane] || a.offsetMs - b.offsetMs)
     .slice(0, limit)
@@ -165,14 +173,16 @@ function shortMarkLabel(mark: TimelineLaneMark): string {
   return mark.label.replace(/https?:\/\/[^/\s]+/, "");
 }
 
-function SeekTip(props: { ratio: number; seconds: number; duration: number; segments: readonly StepSegment[]; marks: readonly TimelineLaneMark[] }): React.JSX.Element {
+function SeekTip(props: { ratio: number; seconds: number; duration: number; segments: readonly StepSegment[]; marks: readonly TimelineLaneMark[]; voice?: TimelineVoice | undefined }): React.JSX.Element {
   const segment = stepAtTime(props.segments, props.seconds);
   const step = segment && props.seconds <= segment.endSeconds + 0.05 ? segment.step : null;
+  const said = props.voice ? voiceCaptionAt(props.voice.track.lines, props.seconds * 1000) : null;
   const near = marksNear(props.marks, props.seconds, Math.max(0.25, props.duration * 0.008));
   return (
     <span className="jl-vm-tl-tip" style={{ left: `${props.ratio * 100}%` }} data-edge={pinEdge(props.ratio)} aria-hidden>
       <span className="jl-vm-tl-tip-time">{formatClock(props.seconds)}</span>
       {step ? <span className="jl-vm-tl-tip-line" data-severity={step.status === "failed" ? "error" : "info"}>{`${step.ordinal}. ${step.label}`}</span> : null}
+      {said ? <q className="jl-vm-tl-tip-said" lang={props.voice?.track.language ?? undefined}>{said.text}</q> : null}
       {near.map((mark) => (
         <span key={mark.id} className="jl-vm-tl-tip-line" data-severity={mark.severity}>{shortMarkLabel(mark)}</span>
       ))}
@@ -185,6 +195,7 @@ export function RecordingTimeline(props: TimelineProps): React.JSX.Element {
   const { duration, segments, marks, problems, comments, onProblemOpen } = props;
   const clamped = Math.min(props.currentTime, duration || props.currentTime);
   const stepText = segments.length > 0 ? `, step ${stepAtTime(segments, props.currentTime)?.step.ordinal ?? "none"}` : "";
+  const strip = props.voice && hasVoiceStrip(props.voice.track) ? props.voice : null;
   const problemPins = useMemo(
     () => clusterPins(problems.map((problem) => ({ id: problem.id, seconds: problem.offsetMs / 1000, problem })), duration),
     [problems, duration]
@@ -216,6 +227,7 @@ export function RecordingTimeline(props: TimelineProps): React.JSX.Element {
     <div className="jl-vm-tl" data-lanes={props.lanesOpen ? "true" : "false"} data-comments={comments ? "true" : "false"} style={{ "--jl-vm-progress": pct(clamped, duration) } as React.CSSProperties}>
       {props.lanesOpen ? (
         <span className="jl-vm-tl-labels" aria-hidden>
+          {strip ? <span>Voice</span> : null}
           {timelineLanes.map(({ lane, label }) => (
             <span key={lane}>{label}</span>
           ))}
@@ -226,6 +238,7 @@ export function RecordingTimeline(props: TimelineProps): React.JSX.Element {
           <span className="jl-vm-tl-layer" data-layer="ahead"><Rail segments={segments} duration={duration} activeStepId={props.activeStepId} /></span>
           <span className="jl-vm-tl-layer" data-layer="played"><Rail segments={segments} duration={duration} activeStepId={props.activeStepId} /></span>
         </span>
+        {strip ? <VoiceStrip track={strip.track} isHeard={strip.isHeard} duration={duration} /> : null}
         {duration > 0 ? <LaneRows marks={marks} duration={duration} /> : null}
         <span className="jl-vm-tl-head" aria-hidden />
         <input
@@ -278,7 +291,7 @@ export function RecordingTimeline(props: TimelineProps): React.JSX.Element {
             );
           })}
         </div>
-        {hover ? <SeekTip ratio={hover.ratio} seconds={hover.seconds} duration={duration} segments={segments} marks={marks} /> : null}
+        {hover ? <SeekTip ratio={hover.ratio} seconds={hover.seconds} duration={duration} segments={segments} marks={marks} voice={props.voice} /> : null}
       </div>
     </div>
   );

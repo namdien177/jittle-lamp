@@ -9,6 +9,7 @@ import { shellStyles } from "./shell";
 import { streamStyles } from "./stream";
 import { timelineStyles } from "./timeline";
 import { tooltipStyles } from "./tooltip";
+import { voiceStyles } from "./voice";
 
 export const VIEWER_MODAL_STYLE_ID = "jl-viewer-modal-styles";
 
@@ -22,6 +23,7 @@ export const viewerModalStyles = [
   streamStyles,
   inspectorStyles,
   detailsStyles,
+  voiceStyles,
   menuStyles,
   layoutStyles,
   tooltipStyles

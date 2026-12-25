@@ -30,6 +30,7 @@ export type {
 
 export { ViewerModal, buildCurl, buildViewerStepChips, getResponseBodyString } from "./viewer-modal";
 export type {
+  LoadVoice,
   RowClickModifiers,
   ViewerContextMenuState,
   ViewerDiscussionComment,

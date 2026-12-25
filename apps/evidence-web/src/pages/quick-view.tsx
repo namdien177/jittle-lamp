@@ -82,6 +82,7 @@ export function QuickViewPage(): React.JSX.Element {
         viewerMode="page"
         closeLabel="Close this recording"
         fetchVideoBytes={async () => phase.loaded.recordingBytes}
+        loadVoice={phase.loaded.loadVoice}
         onVideoError={() => undefined}
         onClose={closeViewer}
       />

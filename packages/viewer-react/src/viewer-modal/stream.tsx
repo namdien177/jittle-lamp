@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import { ArrowDownToLine } from "lucide-react";
 import { buildActivityRows, type ActivityRow } from "@jittle-lamp/viewer-core";
 
+import { FollowButton } from "./follow-button";
 import { getRowWindow, rowOffsets } from "./row-window";
 import { useShortcuts } from "./shortcuts";
-import { QuietRow, StreamRow } from "./stream-row";
+import { QuietRow, SaidRow, StreamRow } from "./stream-row";
 import type { ViewerModalProps, ViewerModalRow } from "./types";
 
 // The list in the Activity, Requests and Console tabs. Long recordings render only the rows near
@@ -23,6 +23,7 @@ function useDisplayRows(props: ViewerModalProps, expandedGroups: ReadonlySet<str
     // Searching or filtering shows the matches themselves, never a fold that hides them.
     if (activeTab === "activity" && !filtering) return buildActivityRows(rows, expandedGroups);
     return rows.map((item): DisplayRow => {
+      if (item.section === "voice") return { type: "voice", id: item.id, item };
       const isAction = activeTab === "activity" && item.section === "actions" && item.kind !== "error";
       if (isAction) return { type: "action", id: item.id, item, quiet: null };
       return { type: "event", id: item.id, item };
@@ -35,10 +36,18 @@ function indexItems(rows: readonly DisplayRow[]): Map<string, number> {
   const indexes = new Map<string, number>();
   for (const [index, row] of rows.entries()) {
     if (row.type !== "quiet") indexes.set(row.item.id, index);
-    if (row.type === "event" || !row.quiet || row.quiet.expanded) continue;
+    if (row.type === "event" || row.type === "voice" || !row.quiet || row.quiet.expanded) continue;
     for (const itemId of row.quiet.itemIds) indexes.set(itemId, index);
   }
   return indexes;
+}
+
+/** Words said between an action and what it caused do not break the thread between the two. */
+function isOnThread(rows: readonly DisplayRow[], index: number): boolean {
+  if (index === 0) return false;
+  let next = index + 1;
+  while (rows[next]?.type === "voice") next += 1;
+  return rows[next]?.type === "event";
 }
 
 const EMPTY_TEXT: Record<"activity" | "network" | "console", string> = {
@@ -75,8 +84,8 @@ export function Stream(props: ViewerModalProps & { shortcutsEnabled: boolean }):
 
   useLayoutEffect(() => {
     const list = listRef.current;
-    // Only integration rows can change height as samples open or statements wrap.
-    if (!virtual || !list || activeTab !== "activity") return;
+    // Integration rows change height as samples open or statements wrap, spoken ones as words wrap.
+    if (!list || activeTab !== "activity") return;
     const observer = new ResizeObserver((entries) => {
       setHeights((previous) => {
         const next = new Map(previous);
@@ -89,7 +98,7 @@ export function Stream(props: ViewerModalProps & { shortcutsEnabled: boolean }):
     });
     for (const group of list.querySelectorAll("[data-group-id]")) observer.observe(group);
     return () => observer.disconnect();
-  }, [activeTab, rows, rowWindow.start, rowWindow.end, listRef, virtual]);
+  }, [activeTab, rows, rowWindow.start, rowWindow.end, listRef]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -143,7 +152,8 @@ export function Stream(props: ViewerModalProps & { shortcutsEnabled: boolean }):
     const focused = document.activeElement instanceof HTMLElement && list?.contains(document.activeElement) ? document.activeElement.dataset.itemId : undefined;
     const from = (focused === undefined ? undefined : indexByItem.get(focused)) ?? (openIndex >= 0 ? openIndex : activeIndex);
     let next = from + direction;
-    while (rows[next]?.type === "quiet") next += direction;
+    // Open details move from one item with details to the next; words have none.
+    while (rows[next]?.type === "quiet" || (openIndex >= 0 && rows[next]?.type === "voice")) next += direction;
     const target = rows[next];
     if (!target || target.type === "quiet") return;
     reveal(next);
@@ -163,6 +173,7 @@ export function Stream(props: ViewerModalProps & { shortcutsEnabled: boolean }):
     <div className="jl-vm-stream">
       <div
         className="jl-vm-list"
+        data-voice={props.voice ? "true" : undefined}
         ref={listRef}
         aria-label="Recorded events"
         role="group"
@@ -188,6 +199,19 @@ export function Stream(props: ViewerModalProps & { shortcutsEnabled: boolean }):
         {shown.map((row, index) => {
           const isActive = rowWindow.start + index === activeIndex;
           if (row.type === "quiet") return <QuietRow key={row.id} quiet={row.quiet} active={isActive} onToggle={toggleGroup} />;
+          if (row.type === "voice") {
+            return (
+              <SaidRow
+                key={row.id}
+                row={row.item}
+                language={props.voice?.language ?? null}
+                nested={isOnThread(rows, rowWindow.start + index)}
+                active={isActive}
+                tabbable={row.id === tabbableId}
+                onItemClick={props.onItemClick}
+              />
+            );
+          }
           return (
             <StreamRow
               key={row.id}
@@ -207,9 +231,7 @@ export function Stream(props: ViewerModalProps & { shortcutsEnabled: boolean }):
         <div style={{ height: rowWindow.after }} aria-hidden />
       </div>
       {props.autoFollow || rows.length === 0 ? null : (
-        <button type="button" className="jl-vm-follow" onClick={props.onAutoFollowToggle}>
-          <ArrowDownToLine aria-hidden size={14} strokeWidth={2} /> Follow video
-        </button>
+        <FollowButton onFollow={props.onAutoFollowToggle} />
       )}
     </div>
   );

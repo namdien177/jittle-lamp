@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { MigrationStatus } from "@jittle-lamp/shared";
+import { isVoiceArtifact, type MigrationStatus } from "@jittle-lamp/shared";
 import {
 	keepPreviousData,
 	QueryClient,
@@ -43,7 +43,7 @@ import {
 	clearCachedInactiveAiAccessTokenSecrets,
 } from "./ai-prompt";
 import { useAuth } from "./auth";
-import { alignRecordingArtifact, type LoadedSession, loadRemoteSessionArtifacts } from "./loader";
+import { alignRecordingArtifact, type LoadedSession, loadRemoteSessionArtifacts, type RemoteVoice } from "./loader";
 import { migrationPollingInterval } from "./migration-ui-state";
 import { testKeys } from "./test-cases/query-keys";
 
@@ -1177,7 +1177,32 @@ async function fetchRemoteEvidence(
 	);
 	return {
 		kind: "loaded",
-		data: await loadPlaybackSession({ playback, shareSlug, orgId, signal }),
+		data: await loadPlaybackSession({
+			playback,
+			reloadPlayback: () => api.loadEvidencePlayback(getToken, evidenceId, orgId),
+			shareSlug,
+			orgId,
+			signal,
+		}),
+	};
+}
+
+/** The voice next to a recording, or null when nobody spoke. */
+export function findRemoteVoice(
+	playback: EvidencePlayback,
+	reloadPlayback: () => Promise<EvidencePlayback>,
+): RemoteVoice | null {
+	const artifact = playback.artifacts.find(
+		(candidate) =>
+			isVoiceArtifact(candidate) && candidate.uploadStatus === "uploaded",
+	);
+	if (!artifact) return null;
+	const findUrl = (from: EvidencePlayback): string | null =>
+		from.readUrls.find((readUrl) => readUrl.artifactId === artifact.id)?.url ??
+		null;
+	return {
+		url: findUrl(playback),
+		renewUrl: async () => findUrl(await reloadPlayback()),
 	};
 }
 
@@ -1185,6 +1210,8 @@ async function fetchRemoteEvidence(
 // by the Slack player (pages/slack-embed.tsx).
 export async function loadPlaybackSession(input: {
 	playback: EvidencePlayback;
+	// Signs the links again; a voice can be asked for after the first ones expired.
+	reloadPlayback: () => Promise<EvidencePlayback>;
 	shareSlug: string | null;
 	orgId: string | undefined;
 	signal: AbortSignal | undefined;
@@ -1214,6 +1241,7 @@ export async function loadPlaybackSession(input: {
 		bufferVideo:
 			videoArtifact.mimeType === "video/webm" &&
 			shouldBufferRemoteVideoForPlayback(),
+		voice: findRemoteVoice(playback, input.reloadPlayback),
 		...(signal ? { signal } : {}),
 	});
 
@@ -1243,6 +1271,7 @@ export function useUnlockPublicEvidence(slug: string) {
 			const playback = await api.unlockPublicShareLink(slug, password);
 			return loadPlaybackSession({
 				playback,
+				reloadPlayback: () => api.unlockPublicShareLink(slug, password),
 				shareSlug: slug,
 				orgId: playback.evidence.orgId,
 				signal: undefined,

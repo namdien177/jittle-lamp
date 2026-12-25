@@ -270,13 +270,15 @@ function RemoteEvidenceLoader(props: {
   return (
     <>
       <EvidenceViewerContent
-        key={loaded.evidenceId}
+        // A recording can be uploaded again under the same id: its files are then other ones.
+        key={loaded.recordingArtifact.id}
         loadedArchive={viewerArchive}
         loadedTimeline={loaded.session.timeline}
         loadedMergeGroups={loaded.session.mergeGroups}
         videoSrc={loaded.session.videoUrl}
         recordingBytesInitial={loaded.session.recordingBytes}
         fetchVideoBytes={fetchVideoBytes}
+        loadVoice={loaded.session.loadVoice}
         onVideoError={handleVideoError}
         onClose={close}
         closeLabel="Back to recordings"
@@ -452,7 +454,7 @@ export function EmbeddedEvidenceViewer(props: {
 
   return (
     <EvidenceViewerContent
-      key={loaded.evidenceId}
+      key={loaded.recordingArtifact.id}
       {...(isDiscussionEnabled ? { discussion } : {})}
       loadedArchive={loaded.session.archive}
       loadedTimeline={loaded.session.timeline}
@@ -460,6 +462,7 @@ export function EmbeddedEvidenceViewer(props: {
       videoSrc={loaded.session.videoUrl}
       recordingBytesInitial={loaded.session.recordingBytes}
       fetchVideoBytes={fetchVideoBytes}
+      loadVoice={loaded.session.loadVoice}
       onVideoError={handleVideoError}
       onClose={props.onClose}
       viewerMode="page"

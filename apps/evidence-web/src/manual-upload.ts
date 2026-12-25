@@ -1,8 +1,10 @@
 import {
+  maxVoiceUploadBytes,
   parseSessionArchiveJson,
   sessionArchiveFileName,
   sessionArchiveSchema,
   sessionSchemaVersion,
+  voiceArtifactMimeType,
   type SessionArchive,
 } from "@jittle-lamp/shared";
 
@@ -11,7 +13,7 @@ import {
   type FetchToken,
   type ManualEvidenceUploadArtifact,
 } from "./api";
-import { readSessionBundle } from "./loader";
+import { pickVoice, readSessionBundle } from "./loader";
 
 type PreparedArtifact = ManualEvidenceUploadArtifact & {
   payload: Uint8Array;
@@ -54,6 +56,12 @@ export const MAX_MANUAL_VIDEO_UPLOAD_BYTES = 60 * 1024 * 1024;
 const assertVideoSize = (bytes: number): void => {
   if (bytes > MAX_MANUAL_VIDEO_UPLOAD_BYTES) {
     throw new InvalidEvidenceUploadError("Video files must be 60 MB or smaller.");
+  }
+};
+
+const assertVoiceSize = (bytes: number): void => {
+  if (bytes > maxVoiceUploadBytes) {
+    throw new InvalidEvidenceUploadError("The voice in this ZIP is larger than 10 MB.");
   }
 };
 
@@ -230,7 +238,7 @@ function createEmptyArchive(input: {
 }
 
 async function toPreparedArtifact(input: {
-  key: "recording" | "archive";
+  key: ManualEvidenceUploadArtifact["key"];
   kind: ManualEvidenceUploadArtifact["kind"];
   mimeType: string;
   payload: Uint8Array;
@@ -251,6 +259,7 @@ async function prepareZipUpload(file: File): Promise<PreparedManualUpload> {
   let recordingFileName: string;
   let recordingMimeType: string;
   let archive: SessionArchive;
+  let voiceBytes: Uint8Array | null;
   try {
     const picked = await readSessionBundle(file);
     archiveJson = picked.archiveJson;
@@ -259,6 +268,8 @@ async function prepareZipUpload(file: File): Promise<PreparedManualUpload> {
     recordingMimeType = picked.recordingMimeType;
     assertVideoSize(recordingBytes.byteLength);
     archive = parseSessionArchiveJson(archiveJson);
+    voiceBytes = pickVoice(archive, picked.voice);
+    if (voiceBytes) assertVoiceSize(voiceBytes.byteLength);
   } catch (error) {
     throw new InvalidEvidenceUploadError(
       error instanceof Error
@@ -282,6 +293,16 @@ async function prepareZipUpload(file: File): Promise<PreparedManualUpload> {
     payload: archiveJson,
   });
   const artifacts = [recording, archiveArtifact];
+  if (voiceBytes) {
+    artifacts.push(
+      await toPreparedArtifact({
+        key: "voice",
+        kind: "attachment",
+        mimeType: voiceArtifactMimeType,
+        payload: voiceBytes,
+      }),
+    );
+  }
 
   return {
     sessionId: archive.sessionId,

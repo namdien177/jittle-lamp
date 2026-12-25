@@ -3,9 +3,12 @@ import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import {
   findActiveIndex,
+  formatClock,
   getStepAnnotations,
   selectRowRange,
+  toWebVtt,
   type ActionMergeGroup,
+  type ArchiveVoice,
   type NetworkSubtype,
   type SessionArchive,
   type TimelineItem
@@ -29,6 +32,7 @@ import {
   buildViewerStepChips,
   getResponseBodyString,
   seekVideo,
+  type LoadVoice,
   type RowClickModifiers,
   type ViewerContextMenuState,
   type ViewerModalProps,
@@ -75,6 +79,7 @@ export type EvidenceViewerContentProps = {
   videoSrc: string | null;
   recordingBytesInitial: Uint8Array | null;
   fetchVideoBytes: () => Promise<Uint8Array | null>;
+  loadVoice: LoadVoice | null;
   onVideoError: (videoEl: HTMLVideoElement) => void;
   onClose: () => void;
   viewerMode?: "modal" | "page";
@@ -152,6 +157,16 @@ function saveBlob(blob: Blob, name: string): void {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(downloadUrl);
+}
+
+/** A recording's name without the characters file systems refuse. */
+export function fileNameFrom(title: string): string {
+  return title.replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+async function readVoiceForZip(loadVoice: LoadVoice | null): Promise<Uint8Array | null> {
+  if (!loadVoice) return null;
+  return loadVoice().catch(() => null);
 }
 
 export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.JSX.Element {
@@ -308,6 +323,8 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
     if (isUserAction) selectAction(row.id, event);
     else clearSelection();
     goToItem(row.id, row.offsetMs);
+    // Words have no details; whatever is open stays open beside them.
+    if (row.section === "voice") return;
     // Requests, logs and errors open; an action opens only where details are already showing.
     if (row.id === openItemId) setOpenItemId(null);
     else if (!isUserAction || openItemId !== null) setOpenItemId(row.id);
@@ -316,7 +333,7 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
   const handleRowMove = (row: ViewerModalRow): void => {
     clearSelection();
     goToItem(row.id, row.offsetMs);
-    if (openItemId !== null) setOpenItemId(row.id);
+    if (openItemId !== null && row.section !== "voice") setOpenItemId(row.id);
   };
 
   const openProblem = (problem: ReviewProblem): void => {
@@ -401,11 +418,21 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         showFeedback("The recording could not be downloaded", "error");
         return;
       }
-      saveBlob(buildReviewedZipBlob({ archive, mergeGroups, recordingBytes: bytes }), `${archive.sessionId}-reviewed.zip`);
+      const voiceBytes = await readVoiceForZip(props.loadVoice);
+      saveBlob(buildReviewedZipBlob({ archive, mergeGroups, recordingBytes: bytes, voiceBytes }), `${archive.sessionId}-reviewed.zip`);
+      if (props.loadVoice && !voiceBytes) {
+        showFeedback("ZIP downloaded without the voice, which could not be loaded", "error");
+        return;
+      }
       showFeedback("ZIP downloaded", "success");
     } finally {
       setDownloadingZip(false);
     }
+  };
+
+  const downloadSubtitles = (): void => {
+    const lines = loadedArchive.voice?.lines ?? [];
+    saveBlob(new Blob([toWebVtt(lines)], { type: "text/vtt" }), `${fileNameFrom(archive.name) || archive.sessionId}.vtt`);
   };
 
   // Embedded in the run page the viewer has no header; its one action joins the page header.
@@ -449,6 +476,9 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         videoDurationHintMs={videoDurationHintMs}
         startAtSeconds={props.startAtSeconds ?? null}
         gapMarkersMs={gapMarkersMs}
+        voice={loadedArchive.voice ?? null}
+        loadVoice={props.loadVoice}
+        onDownloadSubtitles={downloadSubtitles}
         onVideoTimeUpdate={updateHighlight}
         {...(props.onVideoReady ? { onVideoReady: props.onVideoReady } : {})}
         onVideoError={() => {
@@ -527,7 +557,24 @@ function describeRecording(archive: SessionArchive, timeline: readonly TimelineI
   if (interaction?.kind === "interaction" && interaction.page) {
     facts.push({ label: "Window", value: `${interaction.page.viewport.width} × ${interaction.page.viewport.height}` });
   }
+  if (archive.voice) facts.push({ label: "Voice", value: describeVoice(archive.voice) });
   return facts;
+}
+
+/** The language in words and how long: "American English, 0:42". */
+export function describeVoice(voice: Pick<ArchiveVoice, "language" | "durationMs">): string {
+  const length = formatClock(voice.durationMs / 1000);
+  if (voice.language === null) return length;
+  return `${nameLanguage(voice.language)}, ${length}`;
+}
+
+function nameLanguage(tag: string): string {
+  try {
+    return new Intl.DisplayNames("en", { type: "language" }).of(tag) ?? tag;
+  } catch {
+    // Not a language tag this browser can read.
+    return tag;
+  }
 }
 
 function getVideoDurationHintMs(archive: SessionArchive, timeline: readonly TimelineItem[]): number {
