@@ -134,35 +134,49 @@ describe("a stored voice", () => {
   });
 });
 
+/** Puts something in place of globals for as long as `run` takes, also where another test left them read-only. */
+async function withGlobals(replacements: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
+  const before = Object.keys(replacements).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  try {
+    for (const [name, value] of Object.entries(replacements)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    await run();
+  } finally {
+    for (const [name, descriptor] of before) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+}
+
 describe("a recording downloaded from the library", () => {
   test("still comes without its voice when only that cannot be loaded, and says so", async () => {
     const saved: Blob[] = [];
-    const { createObjectURL } = URL;
-    const fetchBefore = globalThis.fetch;
-    URL.createObjectURL = (blob) => {
-      saved.push(blob as Blob);
-      return "blob:saved";
-    };
+    class FakeUrl extends URL {
+      static override createObjectURL = (blob: Blob): string => {
+        saved.push(blob);
+        return "blob:saved";
+      };
+    }
     const link = { click: () => undefined, remove: () => undefined };
-    Object.assign(globalThis, { document: { createElement: () => link, body: { appendChild: () => link } }, window: { location: { origin: "https://app.example.test" } } });
     const files = [["video", "recording", "video/webm"], ["events", "network-log", "application/json"], ["sound", "attachment", voiceArtifactMimeType]] as const;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const fakeFetch = async (input: RequestInfo | URL): Promise<Response> => {
       const url = String(input);
       const read = /artifacts\/(\w+)\/read-url/.exec(url)?.[1];
       if (read) return Response.json({ url: `https://files.example.test/${read}`, expiresAt: 1, renewAfterMs: 1 });
       if (url.endsWith("/sound")) return new Response("gone", { status: 404 });
       if (url.endsWith("/video") || url.endsWith("/events")) return new Response(new TextEncoder().encode(JSON.stringify({ ...archive, voice })));
       return Response.json({ artifacts: files.map(([id, kind, mimeType]) => ({ id, kind, mimeType, uploadStatus: "uploaded" })) });
-    }) as typeof fetch;
+    };
+    const page = {
+      URL: FakeUrl,
+      fetch: fakeFetch,
+      document: { createElement: () => link, body: { appendChild: () => link } },
+      window: { location: { origin: "https://app.example.test" } }
+    };
 
-    try {
+    await withGlobals(page, async () => {
       expect(await downloadEvidenceAsZip({ getToken: async () => "token", evidenceId: "ev", title: "Saving" })).toEqual({ hasAllFiles: false });
       expect(Object.keys(unzipSync(new Uint8Array(await saved[0]!.arrayBuffer()))).sort()).toEqual(["recording.webm", "session.archive.json"]);
-    } finally {
-      URL.createObjectURL = createObjectURL;
-      globalThis.fetch = fetchBefore;
-      Reflect.deleteProperty(globalThis, "document");
-      Reflect.deleteProperty(globalThis, "window");
-    }
+    });
   });
 });
