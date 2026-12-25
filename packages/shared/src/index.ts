@@ -1,4 +1,5 @@
 export * from "./session";
+export * from "./voice";
 export * from "./archive-compaction";
 export * from "./extension";
 export * from "./timeline";

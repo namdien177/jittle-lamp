@@ -35,6 +35,8 @@ export type QuietGroup = { id: string; offsetMs: number; requests: number; logs:
 export type ActivityRow<Item extends ActivitySource = ActivitySource> =
   | { type: "action"; id: string; item: Item; quiet: QuietGroup | null }
   | { type: "event"; id: string; item: Item }
+  // Something said aloud: always shown, and never the cause of what follows it.
+  | { type: "voice"; id: string; item: Item }
   // What happened before the first action, usually the page loading.
   | { type: "quiet"; id: string; quiet: QuietGroup };
 
@@ -47,7 +49,7 @@ function isLoud(item: ActivitySource): boolean {
 }
 
 function foldQuiet(id: string, followers: readonly ActivitySource[], expandedGroups: ReadonlySet<string>): QuietGroup | null {
-  const quiet = followers.filter((item) => !isLoud(item));
+  const quiet = followers.filter((item) => item.section !== "voice" && !isLoud(item));
   const [first] = quiet;
   if (!first) return null;
   const requests = quiet.filter((item) => item.section === "network").length;
@@ -68,6 +70,10 @@ export function buildActivityRows<Item extends ActivitySource>(items: readonly I
     if (action) rows.push({ type: "action", id: action.id, item: action, quiet });
     else if (quiet) rows.push({ type: "quiet", id: "quiet:start", quiet });
     for (const item of followers) {
+      if (item.section === "voice") {
+        rows.push({ type: "voice", id: item.id, item });
+        continue;
+      }
       if (quiet?.expanded || isLoud(item)) rows.push({ type: "event", id: item.id, item });
     }
   };

@@ -8,6 +8,7 @@ import {
   type RecordingArtifactKind,
   type SessionArchive
 } from "./session";
+import { archiveVoiceSchema, voiceFileName } from "./voice";
 
 export const sessionArchiveFileName = "session.archive.json";
 // The extension's recording. Bundles from the native macOS app carry `recording.mp4` instead; the
@@ -26,6 +27,8 @@ export type SessionBundleFiles = {
   recording: Uint8Array;
   recordingFileName: RecordingArtifactKind;
   recordingMimeType: string;
+  /** What was said while recording; null for a recording without a voice. */
+  voice: Uint8Array | null;
 };
 
 export interface SessionLoader<TSource, TLoaded> {
@@ -62,13 +65,25 @@ export function safeParseSessionArchiveJson(input: string | Uint8Array): ReturnT
   return sessionArchiveSchema.safeParse(raw);
 }
 
+/**
+ * What is wrong with the voice of an archive, or null. Readers leave out a voice they cannot read, so
+ * whoever stores an archive has to ask.
+ */
+export function findVoiceProblem(input: string): string | null {
+  const raw = JSON.parse(input) as { voice?: unknown };
+  if (raw.voice === undefined) return null;
+  return archiveVoiceSchema.safeParse(raw.voice).error?.message ?? null;
+}
+
 export function pickSessionBundleFiles(files: Record<string, Uint8Array>): SessionBundleFiles {
   let archiveJson: Uint8Array | null = null;
+  let voice: Uint8Array | null = null;
   const recordings = new Map<RecordingArtifactKind, Uint8Array>();
 
   for (const [path, content] of Object.entries(files)) {
     const name = path.split("/").pop();
     if (name === sessionArchiveFileName) archiveJson = content;
+    if (name === voiceFileName) voice = content;
     if (name && isRecordingArtifactKind(name)) recordings.set(name, content);
   }
 
@@ -85,5 +100,5 @@ export function pickSessionBundleFiles(files: Record<string, Uint8Array>): Sessi
   }
 
   const [name, recording] = recordingEntry;
-  return { archiveJson, recording, recordingFileName: name, recordingMimeType: recordingArtifactMimeTypes[name] };
+  return { archiveJson, recording, recordingFileName: name, recordingMimeType: recordingArtifactMimeTypes[name], voice };
 }

@@ -9,6 +9,7 @@ import {
   sessionArchiveSchema,
   sessionIdSchema
 } from "./session";
+import { voiceLineSchema } from "./voice";
 
 export const popupGetStateRequestSchema = z.object({
   type: z.literal("jl/popup-get-state")
@@ -21,7 +22,10 @@ export const popupStartRecordingRequestSchema = z.object({
   name: z.string().trim().min(1).max(160).optional(),
   captureTarget: z.enum(["tab", "desktop"]).default("tab"),
   playTabAudio: z.boolean().optional(),
-  requestSiteAccess: z.boolean().optional()
+  requestSiteAccess: z.boolean().optional(),
+  // Opens the live transcript beside the page. Asked for in the message, because Chrome opens a side
+  // panel only while it still knows about the click.
+  openTranscript: z.boolean().optional()
 });
 
 export const popupStopRecordingRequestSchema = z.object({
@@ -71,6 +75,46 @@ export const popupUpdateSessionNameRequestSchema = z.object({
   name: z.string().trim().min(1).max(160)
 });
 
+// Turns the microphone on for the recording in progress, if any, and for the ones after it. Without
+// permission yet, it opens the voice setup instead.
+export const popupTurnOnVoiceRequestSchema = z.object({
+  type: z.literal("jl/popup-turn-on-voice")
+});
+
+// Mutes the recording in progress and nothing else. Without one, the next recordings have no voice.
+export const popupTurnOffVoiceRequestSchema = z.object({
+  type: z.literal("jl/popup-turn-off-voice")
+});
+
+export const popupOpenVoiceSetupRequestSchema = z.object({
+  type: z.literal("jl/popup-open-voice-setup")
+});
+
+export const popupOpenTranscriptRequestSchema = z.object({
+  type: z.literal("jl/popup-open-transcript")
+});
+
+/** What the recorder needs to know about someone's voice; kept on their computer. */
+export const voiceSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  // The language to transcribe, or null to record the voice without a transcript.
+  language: z.string().min(2).max(35).nullable().default(null),
+  // Null uses the computer's default microphone.
+  microphoneId: z.string().min(1).nullable().default(null),
+  opensTranscript: z.boolean().default(true)
+});
+
+export const popupSaveVoiceSettingsRequestSchema = z.object({
+  type: z.literal("jl/popup-save-voice-settings"),
+  settings: voiceSettingsSchema
+});
+
+// Apart from the other settings, because the panel that offers it may not know their newest values.
+export const popupSaveOpensTranscriptRequestSchema = z.object({
+  type: z.literal("jl/popup-save-opens-transcript"),
+  opensTranscript: z.boolean()
+});
+
 export const popupRequestSchema = z.discriminatedUnion("type", [
   popupGetStateRequestSchema,
   popupStartRecordingRequestSchema,
@@ -83,7 +127,13 @@ export const popupRequestSchema = z.discriminatedUnion("type", [
   popupStartCloudSignInRequestSchema,
   popupOpenEvidenceListRequestSchema,
   popupLogoutCloudRequestSchema,
-  popupUpdateSessionNameRequestSchema
+  popupUpdateSessionNameRequestSchema,
+  popupTurnOnVoiceRequestSchema,
+  popupTurnOffVoiceRequestSchema,
+  popupOpenVoiceSetupRequestSchema,
+  popupOpenTranscriptRequestSchema,
+  popupSaveVoiceSettingsRequestSchema,
+  popupSaveOpensTranscriptRequestSchema
 ]);
 
 export const popupSessionSummarySchema = captureSessionDraftSchema
@@ -127,6 +177,10 @@ export const recordingOperationSchema = z.enum([
   "saving-local"
 ]);
 
+export const popupVoiceStateSchema = voiceSettingsSchema.extend({
+  microphonePermission: z.enum(["granted", "prompt", "denied"]).default("prompt")
+});
+
 export const popupStateSchema = z.object({
   activeSession: popupSessionSummarySchema.nullable(),
   companion: companionStateSchema,
@@ -135,6 +189,7 @@ export const popupStateSchema = z.object({
     checkedAt: "1970-01-01T00:00:00.000Z"
   }),
   recordingOperation: recordingOperationSchema.nullable().default(null),
+  voice: popupVoiceStateSchema.default(() => popupVoiceStateSchema.parse({})),
   canStart: z.boolean(),
   canStop: z.boolean()
 });
@@ -201,6 +256,9 @@ export const contentRuntimeMessageSchema = z.discriminatedUnion("type", [
   contentNetworkMessageSchema
 ]);
 
+/** What the offscreen recorder needs to record a voice. */
+export const voiceCaptureSchema = voiceSettingsSchema.pick({ language: true, microphoneId: true });
+
 export const offscreenStartRecordingRequestSchema = z.object({
   type: z.literal("jl/offscreen-start-recording"),
   sessionId: sessionIdSchema,
@@ -208,7 +266,21 @@ export const offscreenStartRecordingRequestSchema = z.object({
   streamId: z.string().min(1).optional(),
   captureTarget: z.enum(["tab", "desktop"]).default("tab"),
   captureAudio: z.boolean().optional(),
-  playTabAudio: z.boolean().optional()
+  playTabAudio: z.boolean().optional(),
+  // Left out when the person records without their voice.
+  voice: voiceCaptureSchema.optional()
+});
+
+// During a recording: starts the microphone, or brings back one that was muted.
+export const offscreenTurnOnMicrophoneRequestSchema = z.object({
+  type: z.literal("jl/offscreen-turn-on-microphone"),
+  sessionId: sessionIdSchema,
+  voice: voiceCaptureSchema
+});
+
+export const offscreenMuteMicrophoneRequestSchema = z.object({
+  type: z.literal("jl/offscreen-mute-microphone"),
+  sessionId: sessionIdSchema
 });
 
 export const offscreenStopAndExportRequestSchema = z.object({
@@ -265,7 +337,9 @@ export const offscreenRequestSchema = z.discriminatedUnion("type", [
   offscreenResumeRecordingRequestSchema,
   offscreenAbortRecordingRequestSchema,
   offscreenRetryCloudUploadRequestSchema,
-  offscreenSaveLocalRequestSchema
+  offscreenSaveLocalRequestSchema,
+  offscreenTurnOnMicrophoneRequestSchema,
+  offscreenMuteMicrophoneRequestSchema
 ]);
 
 export const offscreenResponseSchema = z.object({
@@ -276,8 +350,32 @@ export const offscreenResponseSchema = z.object({
   outputDir: z.string().min(1).optional(),
   cloudUrl: z.string().url().optional(),
   displaySurface: z.string().min(1).optional(),
+  // Why the voice is missing from a recording that otherwise works.
+  voiceError: z.string().min(1).optional(),
   error: z.string().min(1).optional()
 });
+
+// The offscreen recorder reports the voice over this port, straight to the recorder bar and the
+// transcript panel. The service worker stays out of it.
+export const voiceMonitorPortName = "jl/voice-monitor";
+
+export const voiceStatusSchema = z.object({
+  type: z.literal("status"),
+  microphone: z.enum(["on", "muted", "paused", "failed", "off"]),
+  // "unavailable" says the voice is recorded but nothing can write it down; `message` says why.
+  transcript: z.enum(["on", "off", "unavailable"]),
+  language: z.string().min(2).nullable(),
+  message: z.string().min(1).nullable()
+});
+
+export const voiceMonitorMessageSchema = z.discriminatedUnion("type", [
+  voiceStatusSchema,
+  // Everything said so far, for a panel that opens midway.
+  z.object({ type: z.literal("lines"), sessionId: sessionIdSchema, lines: z.array(voiceLineSchema) }),
+  // New lines, and what is being said right now ("" when that became a line).
+  z.object({ type: z.literal("heard"), lines: z.array(voiceLineSchema), interim: z.string() }),
+  z.object({ type: z.literal("level"), level: z.number().min(0).max(100), elapsedMs: z.number().nonnegative() })
+]);
 
 export type PopupRequest = z.infer<typeof popupRequestSchema>;
 export type PopupResponse = z.infer<typeof popupResponseSchema>;
@@ -290,3 +388,8 @@ export type BackgroundToContentMessage = z.infer<typeof backgroundToContentMessa
 export type ContentRuntimeMessage = z.infer<typeof contentRuntimeMessageSchema>;
 export type OffscreenRequest = z.infer<typeof offscreenRequestSchema>;
 export type OffscreenResponse = z.infer<typeof offscreenResponseSchema>;
+export type VoiceSettings = z.infer<typeof voiceSettingsSchema>;
+export type VoiceCapture = z.infer<typeof voiceCaptureSchema>;
+export type PopupVoiceState = z.infer<typeof popupVoiceStateSchema>;
+export type VoiceStatus = z.infer<typeof voiceStatusSchema>;
+export type VoiceMonitorMessage = z.infer<typeof voiceMonitorMessageSchema>;
