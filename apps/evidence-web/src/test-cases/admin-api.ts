@@ -25,9 +25,12 @@ import {
   testRunSettingsSchema,
   testSuiteSchema,
   testTagSchema,
+  voiceTranscriptionModelsResponseSchema,
+  voiceTranscriptionSettingsSchema,
   webhookDeliverySchema,
   webhookEndpointSchema,
   type BulkTestCaseRequest,
+  type UpdateVoiceTranscriptionSettingsRequest,
   type UpsertNotificationChannelRequest,
   type UpsertWebhookEndpointRequest,
   type WebhookRule,
@@ -323,5 +326,13 @@ export const testAdminApi = {
 
   // Agent notes (organisation memory for the agent) ------------------------------------------
   getAgentNotes: (getToken: FetchToken) => request(getToken, "/test-agent-notes", agentNotesSchema),
-  saveAgentNotes: (getToken: FetchToken, notes: string) => request(getToken, "/test-agent-notes", agentNotesSchema, json("PUT", { notes }))
+  saveAgentNotes: (getToken: FetchToken, notes: string) => request(getToken, "/test-agent-notes", agentNotesSchema, json("PUT", { notes })),
+
+  // Server-side BYOK voice transcription (OpenAI first, reactive model selection) -------------
+  getVoiceTranscriptionSettings: (getToken: FetchToken) =>
+    request(getToken, "/voice-transcription/settings", voiceTranscriptionSettingsSchema),
+  updateVoiceTranscriptionSettings: (getToken: FetchToken, body: UpdateVoiceTranscriptionSettingsRequest) =>
+    request(getToken, "/voice-transcription/settings", voiceTranscriptionSettingsSchema, json("PUT", body)),
+  listVoiceTranscriptionModels: (getToken: FetchToken, refresh = false) =>
+    request(getToken, `/voice-transcription/models${refresh ? "?refresh=true" : ""}`, voiceTranscriptionModelsResponseSchema)
 };

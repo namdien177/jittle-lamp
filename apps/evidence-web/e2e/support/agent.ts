@@ -50,8 +50,8 @@ export class Agent {
     return answer.body;
   }
 
-  upload(archive: object, orgId: string): Promise<Json> {
+  upload(archive: object, orgId: string, voiceBytes?: Uint8Array): Promise<Json> {
     const query = new URLSearchParams({ orgId, title: "name" in archive ? String(archive.name) : "" });
-    return this.ask("POST", `/automation/evidences/zip?${query}`, zipRecording(archive));
+    return this.ask("POST", `/automation/evidences/zip?${query}`, zipRecording(archive, voiceBytes));
   }
 }

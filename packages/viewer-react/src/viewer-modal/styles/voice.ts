@@ -48,6 +48,7 @@ export const voiceStyles = `
 .jl-vm-row-said:has(+ .jl-vm-row[data-nested="true"]) > .jl-vm-row-icon::after { top: 28px; }
 
 /* The transcript reads as text. */
+.jl-vm-transcript-banner { flex: 0 0 auto; border-bottom: 1px solid var(--jl-vm-border); background: color-mix(in srgb, var(--jl-vm-surface, var(--jl-vm-bg)) 92%, var(--jl-vm-accent) 8%); padding: 8px 12px; font-size: var(--jl-vm-fs-small); }
 .jl-vm-transcript { padding: 8px 8px 24px; }
 :is(.jl-vm-modal, .jl-vm-root) .jl-vm-line { position: relative; display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 4px 10px 4px 12px; border-radius: 7px; font-size: calc(13.25px * var(--jl-font-scale, 1)); line-height: 1.55; content-visibility: auto; contain-intrinsic-size: auto 29px; }
 :is(.jl-vm-modal, .jl-vm-root) .jl-vm-line[data-after-pause="true"] { margin-top: 14px; }

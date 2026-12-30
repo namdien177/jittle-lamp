@@ -95,6 +95,24 @@ if (!build.success) {
   process.exit(1);
 }
 
+// Embedded Whisper Small Web Worker built as a standalone lazy bundle so the main app stays fast.
+const workerBuild = await Bun.build({
+  entrypoints: [new URL("../src/voice/whisper-worker.ts", import.meta.url).pathname],
+  outdir: distRoot.pathname,
+  target: "browser",
+  format: "esm",
+  naming: { entry: "[name].js", asset: "[name]-[hash].[ext]" },
+  splitting: false,
+  minify: true
+});
+
+if (!workerBuild.success) {
+  for (const log of workerBuild.logs) {
+    console.error(log);
+  }
+  process.exit(1);
+}
+
 const previewOrigin = getWorkspaceEnvValue("JITTLE_LAMP_WEB_ORIGIN").replace(/\/+$/, "");
 const indexHtmlSource = await Bun.file(new URL("../src/index.html", import.meta.url)).text();
 const indexHtml = previewOrigin

@@ -13,6 +13,7 @@
     "@clerk/react": "^6.17.3",
     "@dagrejs/dagre": "^3.0.0",
     "@hookform/resolvers": "^5.9.1",
+    "@huggingface/transformers": "^4.4.0",
     "@jittle-lamp/shared": "workspace:*",
     "@jittle-lamp/ui": "workspace:*",
     "@jittle-lamp/viewer-core": "workspace:*",

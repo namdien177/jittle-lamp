@@ -96,7 +96,7 @@ export function ModelAccountsCard(props: { canManage: boolean; actModel: string;
   const [now, setNow] = useState(() => Date.now());
   const [editing, setEditing] = useState<{ account: ModelAccount | null; provider: string } | null>(null);
   const [deleting, setDeleting] = useState<ModelAccount | null>(null);
-  const invalidate = [testAdminKeys.modelAccounts, testAdminKeys.modelSettings];
+  const invalidate = [testAdminKeys.modelAccounts, testAdminKeys.modelSettings, testAdminKeys.voiceSettings, testAdminKeys.voiceModels];
   const update = useTestAdminMutation(
     (getToken, input: { id: string; body: Parameters<typeof testAdminApi.updateModelAccount>[2] }) => testAdminApi.updateModelAccount(getToken, input.id, input.body),
     invalidate
@@ -311,7 +311,7 @@ function AccountDialog(props: { account: ModelAccount | null; provider: string; 
   const [form, setForm] = useState<AccountForm>(() => accountFormFrom(existing, props.provider));
   const [submitted, setSubmitted] = useState(false);
   const update = (patch: Partial<AccountForm>) => setForm((current) => ({ ...current, ...patch }));
-  const invalidate = [testAdminKeys.modelAccounts, testAdminKeys.modelSettings];
+  const invalidate = [testAdminKeys.modelAccounts, testAdminKeys.modelSettings, testAdminKeys.voiceSettings, testAdminKeys.voiceModels];
   const create = useTestAdminMutation((getToken, body: Parameters<typeof testAdminApi.createModelAccount>[1]) => testAdminApi.createModelAccount(getToken, body), invalidate);
   const save = useTestAdminMutation(
     (getToken, body: Parameters<typeof testAdminApi.updateModelAccount>[2]) => testAdminApi.updateModelAccount(getToken, existing?.id ?? "", body),
