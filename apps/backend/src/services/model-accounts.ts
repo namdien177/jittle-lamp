@@ -19,6 +19,7 @@ import {
 	organizationModelSettings,
 	testCredentials,
 	testRunModelUsage,
+	voiceTranscriptionJobs,
 } from "../db/schema";
 import { createUuidV7 } from "../db/uuid";
 import { HttpError, notFound } from "../http/test-http";
@@ -182,33 +183,52 @@ export const migrateLegacyModelKeys = async (
 
 export type AccountSpend = { todayUsd: number; monthUsd: number };
 
-// Spend of finished runs per account in the current UTC day and month.
+// Spend of finished runs and voice transcriptions per account in the current UTC day and month.
 export const accountSpend = async (
 	db: BackendDb,
 	orgId: string,
 	now = Date.now(),
 ): Promise<Map<string, AccountSpend>> => {
 	const dayStart = budgetDayStart(now);
-	const rows = await db
-		.select({
-			accountId: testRunModelUsage.accountId,
-			todayUsd: sql<number>`coalesce(sum(case when ${testRunModelUsage.finishedAt} >= ${dayStart} then ${testRunModelUsage.costUsd} else 0 end), 0)`,
-			monthUsd: sql<number>`coalesce(sum(${testRunModelUsage.costUsd}), 0)`,
-		})
-		.from(testRunModelUsage)
-		.where(
-			and(
-				eq(testRunModelUsage.orgId, orgId),
-				gte(testRunModelUsage.finishedAt, budgetMonthStart(now)),
-			),
-		)
-		.groupBy(testRunModelUsage.accountId);
+	const monthStart = budgetMonthStart(now);
+	const [runRows, voiceRows] = await Promise.all([
+		db
+			.select({
+				accountId: testRunModelUsage.accountId,
+				todayUsd: sql<number>`coalesce(sum(case when ${testRunModelUsage.finishedAt} >= ${dayStart} then ${testRunModelUsage.costUsd} else 0 end), 0)`,
+				monthUsd: sql<number>`coalesce(sum(${testRunModelUsage.costUsd}), 0)`,
+			})
+			.from(testRunModelUsage)
+			.where(
+				and(
+					eq(testRunModelUsage.orgId, orgId),
+					gte(testRunModelUsage.finishedAt, monthStart),
+				),
+			)
+			.groupBy(testRunModelUsage.accountId),
+		db
+			.select({
+				accountId: voiceTranscriptionJobs.accountId,
+				todayUsd: sql<number>`coalesce(sum(case when ${voiceTranscriptionJobs.finishedAt} >= ${dayStart} then ${voiceTranscriptionJobs.costUsd} else 0 end), 0)`,
+				monthUsd: sql<number>`coalesce(sum(${voiceTranscriptionJobs.costUsd}), 0)`,
+			})
+			.from(voiceTranscriptionJobs)
+			.where(
+				and(
+					eq(voiceTranscriptionJobs.orgId, orgId),
+					eq(voiceTranscriptionJobs.status, "succeeded"),
+					gte(voiceTranscriptionJobs.finishedAt, monthStart),
+				),
+			)
+			.groupBy(voiceTranscriptionJobs.accountId),
+	]);
 	const spend = new Map<string, AccountSpend>();
-	for (const row of rows) {
+	for (const row of [...runRows, ...voiceRows]) {
 		if (!row.accountId) continue;
+		const existing = spend.get(row.accountId);
 		spend.set(row.accountId, {
-			todayUsd: round(Number(row.todayUsd)),
-			monthUsd: round(Number(row.monthUsd)),
+			todayUsd: round((existing?.todayUsd ?? 0) + Number(row.todayUsd)),
+			monthUsd: round((existing?.monthUsd ?? 0) + Number(row.monthUsd)),
 		});
 	}
 	return spend;

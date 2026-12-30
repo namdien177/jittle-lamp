@@ -2592,6 +2592,7 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 						set,
 						videoNormalizationQueue,
 						videoNormalizer,
+						voiceTranscriber,
 					}) => {
 						if (!db) {
 							set.status = 503;
@@ -2771,6 +2772,14 @@ export const createEvidenceUploadRoutes = (auth: ClerkAuthPlugin) =>
 									),
 								);
 						});
+
+						// Auto-transcribe lazily ONLY when a voice artifact and its archive are both uploaded.
+						if (artifact.kind === "network-log" || isVoiceArtifact(artifact)) {
+							voiceTranscriber?.scheduleAuto({
+								orgId: workspace.activeOrgId,
+								evidenceId: artifact.evidenceId,
+							});
+						}
 
 						return {
 							uploadId: artifact.id,

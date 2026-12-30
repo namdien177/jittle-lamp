@@ -15,6 +15,7 @@ import type { TaskQueue } from "../services/task-queue";
 import type { KeyProvider } from "../services/test-config";
 import type { BackendDb } from "../services/user-provisioning";
 import type { VideoNormalizer } from "../services/video-normalizer";
+import type { VoiceTranscriber } from "../services/voice-transcription";
 
 type CorePluginParams = {
 	runtime: RuntimeConfig;
@@ -27,6 +28,7 @@ type CorePluginParams = {
 	keyProvider: KeyProvider;
 	// Null without a database.
 	archiveCompactor: ArchiveCompactor | null;
+	voiceTranscriber: VoiceTranscriber | null;
 };
 
 const getRequestId = (
@@ -96,6 +98,7 @@ export const createCorePlugin = ({
 	videoNormalizer,
 	keyProvider,
 	archiveCompactor,
+	voiceTranscriber,
 }: CorePluginParams) =>
 	new Elysia({ name: "backend-core" })
 		.decorate({
@@ -108,6 +111,7 @@ export const createCorePlugin = ({
 			videoNormalizer,
 			keyProvider,
 			archiveCompactor,
+			voiceTranscriber,
 		})
 		.use(
 			// Official CORS plugin handles preflight (204), Vary, and origin
