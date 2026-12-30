@@ -301,8 +301,8 @@ function describeLanguage(): Note {
     case "checking":
       return { text: "Checking…" };
     case "none":
-      if (languageSelect.disabled) return { text: "This browser cannot turn speech into text. Your voice is still recorded, without a transcript.", tone: "warn" };
-      return { text: "Your voice is recorded, without a transcript." };
+      if (languageSelect.disabled) return { text: "This browser cannot turn speech into text. Your voice is still recorded; you can transcribe it in the web viewer.", tone: "warn" };
+      return { text: "Your voice is recorded without a live draft. Ideal for mixed languages — transcribe later with Whisper Small or your organisation's OpenAI key." };
     case "needs-download":
       return { text: "Chrome needs to download this language first." };
     case "downloading":
