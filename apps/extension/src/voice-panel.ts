@@ -87,8 +87,11 @@ function receive(message: VoiceMonitorMessage): void {
       render();
       return;
     case "lines":
-      // A finished recording keeps its words here until the next one starts.
-      if (message.sessionId !== sessionId) lineList.replaceChildren();
+      // A finished recording keeps its words here until the next one starts; also replace cleanly
+      // if live language auto-detection replayed the opening lines.
+      if (message.sessionId !== sessionId || shouldReplaceLines(message.lines)) {
+        lineList.replaceChildren();
+      }
       sessionId = message.sessionId;
       addLines(message.lines.slice(lineList.childElementCount));
       render();
@@ -103,6 +106,17 @@ function receive(message: VoiceMonitorMessage): void {
 function startShowing(): void {
   isRecording = true;
   render();
+}
+
+function shouldReplaceLines(nextLines: readonly VoiceLine[]): boolean {
+  const existingCount = lineList.childElementCount;
+  if (existingCount === 0) return false;
+  if (nextLines.length < existingCount) return true;
+  for (let i = 0; i < existingCount; i += 1) {
+    const textCell = lineList.children[i]?.lastElementChild?.textContent ?? "";
+    if (textCell !== nextLines[i]?.text) return true;
+  }
+  return false;
 }
 
 function addLines(lines: readonly VoiceLine[], isNew = "false"): void {

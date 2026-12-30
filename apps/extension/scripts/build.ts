@@ -14,7 +14,9 @@ const result = await Bun.build({
     new URL("../src/offscreen.ts", import.meta.url).pathname,
     new URL("../src/popup.ts", import.meta.url).pathname,
     new URL("../src/voice-setup.ts", import.meta.url).pathname,
-    new URL("../src/voice-panel.ts", import.meta.url).pathname
+    new URL("../src/voice-panel.ts", import.meta.url).pathname,
+    new URL("../src/tinyasr-worker.ts", import.meta.url).pathname,
+    new URL("../src/pcm-capture-worklet.ts", import.meta.url).pathname
   ],
   outdir: outdir.pathname,
   target: "browser",
@@ -56,6 +58,10 @@ await Promise.all([
   Bun.write(
     new URL("icon.png", outdir),
     Bun.file(new URL("../../../assets/jittle-lamp-extension-icon.png", import.meta.url))
+  ),
+  Bun.write(
+    new URL("tinyasr-relaxed.wasm", outdir),
+    Bun.file(new URL("../../../assets/tinyasr/tinyasr-relaxed.wasm", import.meta.url))
   )
 ]);
 

@@ -3,6 +3,11 @@ import { voiceMimeType, type ArchiveVoice, type VoiceCapture } from "@jittle-lam
 import { closeMicrophone, describeMicrophoneError, openMicrophone } from "./microphone";
 import { findOnDeviceRecognizer } from "./speech-recognition";
 import { SpeechTranscriber, type TranscriptState } from "./speech-transcriber";
+import {
+  canUseTinyAsrInExtension,
+  TinyAsrLiveTranscriber,
+  type LiveTranscriber
+} from "./tinyasr-transcriber";
 import { silentMicrophoneMessage } from "./voice-control";
 import { SilenceWatch } from "./voice-level";
 import type { VoiceMonitor } from "./voice-monitor";
@@ -21,7 +26,7 @@ const noTranscript: TranscriptState = { transcript: "off", message: null };
 
 /** The voice of one recording: its file, its transcript and what others see of them. */
 export class VoiceSession {
-  private readonly transcriber: SpeechTranscriber;
+  private readonly transcriber: LiveTranscriber;
   private recorder: VoiceRecorder | null = null;
   private capture: VoiceCapture | null = null;
   private elapsedMs: () => number = () => 0;
@@ -39,13 +44,37 @@ export class VoiceSession {
     private readonly sessionId: string,
     private readonly monitor: VoiceMonitor
   ) {
-    this.transcriber = new SpeechTranscriber({
-      recognizer: findOnDeviceRecognizer(),
-      sessionId,
-      elapsedMs: () => this.elapsedMs(),
-      onHeard: (lines, interim) => this.monitor.hear(lines, interim),
-      onState: (state) => this.showTranscript(state)
-    });
+    if (canUseTinyAsrInExtension()) {
+      this.transcriber = new TinyAsrLiveTranscriber({
+        sessionId,
+        elapsedMs: () => this.elapsedMs(),
+        onHeard: (lines, interim) => this.monitor.hear(lines, interim),
+        onReplace: (lines, interim) => this.monitor.replace(lines, interim),
+        onState: (state) => this.showTranscript(state)
+      });
+    } else {
+      const speech = new SpeechTranscriber({
+        recognizer: findOnDeviceRecognizer(),
+        sessionId,
+        elapsedMs: () => this.elapsedMs(),
+        onHeard: (lines, interim) => this.monitor.hear(lines, interim),
+        onState: (state) => this.showTranscript(state)
+      });
+      this.transcriber = {
+        get lines() {
+          return speech.lines;
+        },
+        get model() {
+          return null;
+        },
+        get resolvedLanguage() {
+          return null;
+        },
+        listen: (input) => speech.listen(input),
+        rest: () => speech.rest(),
+        finish: () => speech.finish()
+      };
+    }
   }
 
   /** Opens the microphone before the recording starts. Returns why it could not, or null. */
@@ -128,14 +157,18 @@ export class VoiceSession {
       await lastWords;
       if (file.blob.size === 0) return { take: null, problem: "The voice could not be saved." };
 
+      const lines = this.transcriber.lines.slice(0, maxLines);
+      const model = this.transcriber.model;
       const voice: ArchiveVoice = {
         mimeType: voiceMimeType,
         bytes: file.blob.size,
         startOffsetMs: file.startOffsetMs,
         durationMs: file.durationMs,
-        language: this.transcribedLanguage,
+        language: this.transcriber.resolvedLanguage ?? this.transcribedLanguage,
         levels: file.levels,
-        lines: this.transcriber.lines.slice(0, maxLines)
+        lines,
+        ...(lines.length > 0 ? { source: "live" as const, transcribedAt: new Date().toISOString() } : {}),
+        ...(model ? { model } : {})
       };
       return { take: { voice, blob: file.blob }, problem: null };
     } catch {

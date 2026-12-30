@@ -54,6 +54,15 @@ export class VoiceMonitor {
     this.send({ type: "heard", lines, interim });
   }
 
+  replace(lines: VoiceLine[], interim: string): void {
+    this.lines = [...lines];
+    this.interim = interim;
+    if (this.sessionId !== null) {
+      this.send({ type: "lines", sessionId: this.sessionId, lines: this.lines });
+    }
+    this.send({ type: "heard", lines: [], interim });
+  }
+
   showLevel(level: number, elapsedMs: number): void {
     this.send({ type: "level", level, elapsedMs });
   }
