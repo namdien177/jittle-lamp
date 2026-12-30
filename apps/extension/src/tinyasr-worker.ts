@@ -1,9 +1,11 @@
 /// <reference lib="webworker" />
 
 import {
+  allTinyAsrAutoCandidates,
   fetchTinyAsrFile,
   requiredTinyAsrFilesForLanguage,
   resolveTinyAsrOption,
+  resolveTinyAsrStarterOption,
   TINYASR_DEFAULT_BEAM,
   TINYASR_HF_MODEL_BASE_URL,
   TINYASR_LID_FILE,
@@ -18,8 +20,8 @@ import {
 // Runs in both `offscreen.html` (recording) and `voice-setup.html` (setup & live test).
 
 type IncomingMessage =
-  | { type: "download"; requestId: number; language: string; modelBaseUrl?: string }
-  | { type: "start"; runId: number; language: string; modelBaseUrl?: string }
+  | { type: "download"; requestId: number; language: string; starterLanguage?: string | null; modelBaseUrl?: string }
+  | { type: "start"; runId: number; language: string; starterLanguage?: string | null; modelBaseUrl?: string }
   | { type: "audio"; runId: number; pcm: Float32Array }
   | { type: "finish"; runId: number }
   | { type: "cancel"; runId: number };
@@ -37,27 +39,29 @@ const post = (message: OutgoingMessage): void => {
   scope.postMessage(message);
 };
 
-// Bilingual EN + VI live language detection checkpoints (seconds of audible speech -> min probability).
-const BILINGUAL_LID_CHECKPOINTS: ReadonlyArray<readonly [number, number]> = [
-  [1.5, 0.85],
-  [3.5, 0.78]
+// Auto-detect checkpoints (seconds of buffered audio -> minimum tinylid probability).
+const AUTO_LID_CHECKPOINTS: ReadonlyArray<readonly [number, number]> = [
+  [1.5, 0.8],
+  [3.5, 0.65],
+  [6.0, 0.55]
 ];
-const MAX_BUFFERED_BILINGUAL_SAMPLES = 6 * TINYASR_SAMPLE_RATE;
+const MAX_BUFFERED_AUTO_SAMPLES = 8 * TINYASR_SAMPLE_RATE;
 
 type ActiveRun = {
   runId: number;
   language: string;
   modelBaseUrl: string;
-  bilingual: boolean;
+  lidCandidates: string | null;
   activeLang: string;
   activeFile: string;
   session: TinyAsrLiveHandle | null;
   ready: boolean;
+  switching: boolean;
   cancelled: boolean;
   pendingAudio: Float32Array[];
-  /** Buffered audio kept briefly for bilingual EN/VI auto-switch replay. */
-  bilingualBuffer: Float32Array[];
-  bilingualSamples: number;
+  /** Buffered audio kept briefly so auto-detect can switch models and replay without losing words. */
+  autoBuffer: Float32Array[];
+  autoSamples: number;
   lidStep: number;
   lidDone: boolean;
 };
@@ -132,7 +136,7 @@ function dropActiveRun(): void {
 async function handleDownload(message: Extract<IncomingMessage, { type: "download" }>): Promise<void> {
   try {
     const modelBaseUrl = message.modelBaseUrl ?? TINYASR_HF_MODEL_BASE_URL;
-    const files = requiredTinyAsrFilesForLanguage(message.language);
+    const files = requiredTinyAsrFilesForLanguage(message.language, message.starterLanguage);
     if (files.length === 0) {
       post({ type: "downloaded", requestId: message.requestId });
       return;
@@ -184,23 +188,32 @@ async function handleStart(message: Extract<IncomingMessage, { type: "start" }>)
     return;
   }
 
-  const bilingual = option.tinyasrLang === "auto-en-vi";
-  const initialLang = bilingual ? "vi" : option.tinyasrLang;
+  const isAutoAll = option.tinyasrLang === "auto";
+  const isBilingualEnVi = option.tinyasrLang === "auto-en-vi";
+  let lidCandidates: string | null = null;
+  if (isAutoAll) lidCandidates = allTinyAsrAutoCandidates();
+  else if (isBilingualEnVi) lidCandidates = "vi,en";
+
+  const starter = isAutoAll ? resolveTinyAsrStarterOption(message.starterLanguage) : option;
+  const initialLang = isBilingualEnVi ? "vi" : starter.tinyasrLang;
+  const initialFile = isBilingualEnVi ? option.modelFile : starter.modelFile;
+
   const run: ActiveRun = {
     runId: message.runId,
     language: message.language,
     modelBaseUrl: message.modelBaseUrl ?? TINYASR_HF_MODEL_BASE_URL,
-    bilingual,
+    lidCandidates,
     activeLang: initialLang,
-    activeFile: option.modelFile,
+    activeFile: initialFile,
     session: null,
     ready: false,
+    switching: false,
     cancelled: false,
     pendingAudio: [],
-    bilingualBuffer: [],
-    bilingualSamples: 0,
+    autoBuffer: [],
+    autoSamples: 0,
     lidStep: 0,
-    lidDone: !bilingual
+    lidDone: lidCandidates === null
   };
   activeRun = run;
 
@@ -229,10 +242,10 @@ async function handleStart(message: Extract<IncomingMessage, { type: "start" }>)
     });
     if (run.cancelled) return;
 
-    if (bilingual) {
+    if (lidCandidates !== null) {
       await ensureLidLoaded(activeEngine, run.modelBaseUrl);
       if (run.cancelled) return;
-      if (option.secondaryModelFile) {
+      if (isBilingualEnVi && option.secondaryModelFile) {
         await ensureModelLoaded(activeEngine, option.secondaryModelFile, run.modelBaseUrl);
         if (run.cancelled) return;
       }
@@ -263,83 +276,133 @@ async function handleStart(message: Extract<IncomingMessage, { type: "start" }>)
   }
 }
 
-function maybeSwitchBilingualLanguage(run: ActiveRun): void {
-  if (run.lidDone || !engine || !engine.hasLid()) return;
-  const checkpoint = BILINGUAL_LID_CHECKPOINTS[run.lidStep];
+async function switchRunLanguage(
+  run: ActiveRun,
+  targetLang: string,
+  targetFile: string,
+  targetName: string
+): Promise<void> {
+  if (!engine || run.cancelled) return;
+  run.switching = true;
+  try {
+    if (!engine.hasModel(targetFile)) {
+      post({
+        type: "state",
+        runId: run.runId,
+        status: "downloading",
+        detail: `Detected ${targetName} — downloading model…`
+      });
+      await ensureModelLoaded(engine, targetFile, run.modelBaseUrl, (loaded, total) => {
+        if (run.cancelled) return;
+        let pct = "";
+        if (total && total > 0) {
+          pct = ` (${Math.min(99, Math.round((loaded / total) * 100))}%)`;
+        }
+        post({
+          type: "state",
+          runId: run.runId,
+          status: "downloading",
+          detail: `Detected ${targetName} — downloading model${pct}…`
+        });
+      });
+      if (run.cancelled) return;
+    }
+
+    // Switch live session to the detected language and replay all audio captured so far.
+    run.session?.free();
+    run.activeLang = targetLang;
+    run.activeFile = targetFile;
+    run.session = engine.startSession({
+      fileKey: run.activeFile,
+      lang: run.activeLang,
+      beam: TINYASR_DEFAULT_BEAM
+    });
+
+    const replayEvents: TinyAsrSessionEvent[] = [];
+    for (const piece of run.autoBuffer) {
+      replayEvents.push(...run.session.push(piece));
+    }
+    const backlog = run.pendingAudio.splice(0, run.pendingAudio.length);
+    for (const piece of backlog) {
+      replayEvents.push(...run.session.push(piece));
+    }
+    run.autoBuffer = [];
+    run.switching = false;
+
+    post({ type: "state", runId: run.runId, status: "ready", detail: null });
+    post({
+      type: "events",
+      runId: run.runId,
+      reset: true,
+      detectedLang: run.activeLang,
+      events: replayEvents
+    });
+  } catch {
+    // Keep going with the existing model if a lazy switch download fails offline.
+    run.switching = false;
+    run.autoBuffer = [];
+    if (!run.cancelled) {
+      post({ type: "state", runId: run.runId, status: "ready", detail: null });
+    }
+  }
+}
+
+function maybeSwitchAutoLanguage(run: ActiveRun): void {
+  if (run.lidDone || run.switching || !run.lidCandidates || !engine || !engine.hasLid()) return;
+  const checkpoint = AUTO_LID_CHECKPOINTS[run.lidStep];
   if (!checkpoint) {
     run.lidDone = true;
-    run.bilingualBuffer = [];
+    run.autoBuffer = [];
     return;
   }
   const [minSec, minProb] = checkpoint;
-  if (run.bilingualSamples < minSec * TINYASR_SAMPLE_RATE) return;
+  if (run.autoSamples < minSec * TINYASR_SAMPLE_RATE) return;
 
   run.lidStep += 1;
-  const combined = new Float32Array(run.bilingualSamples);
+  const combined = new Float32Array(run.autoSamples);
   let offset = 0;
-  for (const piece of run.bilingualBuffer) {
+  for (const piece of run.autoBuffer) {
     combined.set(piece, offset);
     offset += piece.length;
   }
 
-  const detected = engine.detectLanguage(combined, "vi,en");
+  const detected = engine.detectLanguage(combined, run.lidCandidates);
   if (!detected || detected.probability < minProb) {
-    if (run.lidStep >= BILINGUAL_LID_CHECKPOINTS.length) {
+    if (run.lidStep >= AUTO_LID_CHECKPOINTS.length) {
       run.lidDone = true;
-      run.bilingualBuffer = [];
+      run.autoBuffer = [];
     }
     return;
   }
 
   run.lidDone = true;
   if (detected.lang === run.activeLang) {
-    run.bilingualBuffer = [];
+    run.autoBuffer = [];
     return;
   }
 
   const targetOption = resolveTinyAsrOption(detected.lang);
-  if (!targetOption || !engine.hasModel(targetOption.modelFile)) {
-    run.bilingualBuffer = [];
+  if (!targetOption || targetOption.tinyasrLang === "auto" || targetOption.tinyasrLang === "auto-en-vi") {
+    run.autoBuffer = [];
     return;
   }
 
-  // Switch live session to the detected language and replay buffered audio so zero words are lost.
-  run.session?.free();
-  run.activeLang = targetOption.tinyasrLang;
-  run.activeFile = targetOption.modelFile;
-  run.session = engine.startSession({
-    fileKey: run.activeFile,
-    lang: run.activeLang,
-    beam: TINYASR_DEFAULT_BEAM
-  });
-
-  const replayEvents: TinyAsrSessionEvent[] = [];
-  for (const piece of run.bilingualBuffer) {
-    replayEvents.push(...run.session.push(piece));
-  }
-  run.bilingualBuffer = [];
-  post({
-    type: "events",
-    runId: run.runId,
-    reset: true,
-    detectedLang: run.activeLang,
-    events: replayEvents
-  });
+  void switchRunLanguage(run, targetOption.tinyasrLang, targetOption.modelFile, targetOption.name);
 }
 
 function processAudioChunk(run: ActiveRun, pcm: Float32Array): void {
   if (run.cancelled) return;
-  if (!run.ready || !run.session) {
-    // Cap backlog at ~30s while downloading so memory stays bounded.
+  if (!run.ready || !run.session || run.switching) {
+    // Cap backlog at ~30s while downloading/switching so memory stays bounded.
     if (run.pendingAudio.length < 750) {
       run.pendingAudio.push(pcm);
     }
     return;
   }
 
-  if (!run.lidDone && run.bilingualSamples < MAX_BUFFERED_BILINGUAL_SAMPLES) {
-    run.bilingualBuffer.push(pcm.slice());
-    run.bilingualSamples += pcm.length;
+  if (!run.lidDone && run.autoSamples < MAX_BUFFERED_AUTO_SAMPLES) {
+    run.autoBuffer.push(pcm.slice());
+    run.autoSamples += pcm.length;
   }
 
   const events = run.session.push(pcm);
@@ -354,7 +417,7 @@ function processAudioChunk(run: ActiveRun, pcm: Float32Array): void {
   }
 
   if (!run.lidDone) {
-    maybeSwitchBilingualLanguage(run);
+    maybeSwitchAutoLanguage(run);
   }
 }
 

@@ -17,14 +17,15 @@ export const TINYASR_SAMPLE_RATE = 16_000;
 export const TINYASR_VAD_FILE = "silero_vad.onnx.gz";
 export const TINYASR_LID_FILE = "tinylid.bin.gz";
 export const TINYASR_BILINGUAL_EN_VI = "en-vi";
+export const TINYASR_AUTO = "auto";
 export const TINYASR_DEFAULT_BEAM = 4;
 
 export type TinyAsrLanguageOption = Readonly<{
-  /** Stored in extension voice settings (BCP-47 or "en-vi"). */
+  /** Stored in extension voice settings ("auto", "en-vi", or BCP-47). */
   code: string;
   /** Human-readable label shown in setup / viewer dropdowns. */
   name: string;
-  /** TinyASR model language code ("vi", "en", "zh-Hans", ...) or "auto-en-vi" for bilingual routing. */
+  /** TinyASR model language code ("vi", "en", ...) or "auto" / "auto-en-vi" for tinylid routing. */
   tinyasrLang: string;
   /** Primary compressed `.tzf.gz` file name on Hugging Face. */
   modelFile: string;
@@ -37,6 +38,14 @@ export type TinyAsrLanguageOption = Readonly<{
 }>;
 
 export const TINYASR_LANGUAGE_OPTIONS: readonly TinyAsrLanguageOption[] = [
+  {
+    code: "auto",
+    name: "Auto-detect language",
+    tinyasrLang: "auto",
+    modelFile: "en-ru-uk.tzf.gz",
+    approxMb: 40,
+    bcp47: "mul"
+  },
   {
     code: "en-vi",
     name: "English + Tiếng Việt (Auto)",
@@ -79,14 +88,19 @@ export const TINYASR_LANGUAGE_OPTIONS: readonly TinyAsrLanguageOption[] = [
   { code: "tr-TR", name: "Türkçe", tinyasrLang: "tr", modelFile: "tr-az.tzf.gz", approxMb: 33, bcp47: "tr-TR" }
 ] as const;
 
-const TINYASR_AUTO_CANDIDATES = TINYASR_LANGUAGE_OPTIONS.filter((opt) => opt.tinyasrLang !== "auto-en-vi");
+const TINYASR_AUTO_CANDIDATES = TINYASR_LANGUAGE_OPTIONS.filter(
+  (opt) => opt.tinyasrLang !== "auto" && opt.tinyasrLang !== "auto-en-vi"
+);
 
 export function resolveTinyAsrOption(code: string | null | undefined): TinyAsrLanguageOption | null {
   if (!code) return null;
   const trimmed = code.trim().toLowerCase();
   if (!trimmed) return null;
+  if (trimmed === "auto") {
+    return TINYASR_LANGUAGE_OPTIONS.find((entry) => entry.code === "auto") ?? null;
+  }
   if (trimmed === "en-vi" || trimmed === "mul") {
-    return TINYASR_LANGUAGE_OPTIONS[0] ?? null;
+    return TINYASR_LANGUAGE_OPTIONS.find((entry) => entry.code === "en-vi") ?? null;
   }
   const exact = TINYASR_LANGUAGE_OPTIONS.find(
     (entry) => entry.code.toLowerCase() === trimmed || entry.tinyasrLang.toLowerCase() === trimmed
@@ -107,15 +121,31 @@ export function resolveTinyAsrOption(code: string | null | undefined): TinyAsrLa
 }
 
 /** Exact compressed model files needed on disk for a chosen language code. */
-export function requiredTinyAsrFilesForLanguage(code: string): string[] {
+export function requiredTinyAsrFilesForLanguage(
+  code: string,
+  starterCode?: string | null
+): string[] {
   const option = resolveTinyAsrOption(code);
   if (!option) return [];
+  if (option.tinyasrLang === "auto") {
+    const starter = resolveTinyAsrStarterOption(starterCode);
+    return [TINYASR_VAD_FILE, TINYASR_LID_FILE, starter.modelFile];
+  }
   const files = [TINYASR_VAD_FILE, option.modelFile];
   if (option.tinyasrLang === "auto-en-vi") {
     files.push(TINYASR_LID_FILE);
     if (option.secondaryModelFile) files.push(option.secondaryModelFile);
   }
   return files;
+}
+
+/** Resolves a concrete starter single-language pack for "auto" mode (defaults to English). */
+export function resolveTinyAsrStarterOption(preferredCode?: string | null): TinyAsrLanguageOption {
+  const matched = resolveTinyAsrOption(preferredCode);
+  if (matched && matched.tinyasrLang !== "auto" && matched.tinyasrLang !== "auto-en-vi") {
+    return matched;
+  }
+  return TINYASR_LANGUAGE_OPTIONS.find((entry) => entry.code === "en-US")!;
 }
 
 /** Comma-separated tinylid candidate codes for Auto mode across supported TinyASR packs. */
@@ -125,12 +155,12 @@ export function allTinyAsrAutoCandidates(): string {
 
 export function tinyAsrModelIdForLang(tinyasrLang: string): string {
   const normalized = tinyasrLang.trim().toLowerCase();
-  if (!normalized || normalized === "auto-en-vi") return "tinyasr/en-vi";
+  if (!normalized || normalized === "auto" || normalized === "auto-en-vi") return "tinyasr/auto";
   return `tinyasr/${normalized}`;
 }
 
 export function tinyAsrBcp47ForLang(tinyasrLang: string): string {
-  if (tinyasrLang === "en-vi" || tinyasrLang === "auto-en-vi") return "mul";
+  if (tinyasrLang === "auto" || tinyasrLang === "en-vi" || tinyasrLang === "auto-en-vi") return "mul";
   return resolveTinyAsrOption(tinyasrLang)?.bcp47 ?? tinyasrLang;
 }
 

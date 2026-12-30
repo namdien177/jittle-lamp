@@ -115,7 +115,21 @@ describe("silence-aware speech windowing", () => {
 });
 
 describe("TinyASR catalog, word timing, context biasing, and real WASM runtime", () => {
-  test("maps bilingual EN+VI, Vietnamese, English, and regional codes to TinyASR packs", () => {
+  test("maps auto, bilingual EN+VI, Vietnamese, English, and regional codes to TinyASR packs", () => {
+    expect(resolveTinyAsrOption("auto")).toMatchObject({
+      code: "auto",
+      tinyasrLang: "auto"
+    });
+    expect(requiredTinyAsrFilesForLanguage("auto", "en-US")).toEqual([
+      TINYASR_VAD_FILE,
+      TINYASR_LID_FILE,
+      "en-ru-uk.tzf.gz"
+    ]);
+    expect(requiredTinyAsrFilesForLanguage("auto", "vi-VN")).toEqual([
+      TINYASR_VAD_FILE,
+      TINYASR_LID_FILE,
+      "vi.tzf.gz"
+    ]);
     expect(resolveTinyAsrOption("en-vi")).toMatchObject({
       code: "en-vi",
       tinyasrLang: "auto-en-vi",

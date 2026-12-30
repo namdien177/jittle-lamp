@@ -58,9 +58,30 @@ type ActiveCapture = {
 
 const FINISH_TIMEOUT_MS = 6_000;
 const WORKLET_PROCESSOR_NAME = "jl-pcm-capture";
+const LAST_DETECTED_LANG_KEY = "jittle-lamp.tinyasr-last-lang";
 
 let sharedWorker: Worker | null = null;
 let nextRequestId = 1;
+
+export function readTinyAsrStarterLanguage(): string {
+  try {
+    const saved = globalThis.localStorage?.getItem(LAST_DETECTED_LANG_KEY);
+    if (saved) return saved;
+  } catch {
+    // Storage unavailable in restricted contexts.
+  }
+  const preferred = globalThis.navigator?.languages?.[0] ?? globalThis.navigator?.language;
+  return preferred || "en-US";
+}
+
+function saveTinyAsrLastDetectedLanguage(lang: string): void {
+  if (!lang) return;
+  try {
+    globalThis.localStorage?.setItem(LAST_DETECTED_LANG_KEY, lang);
+  } catch {
+    // Ignore storage write errors.
+  }
+}
 
 function extensionUrl(path: string): string {
   if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
@@ -90,7 +111,8 @@ export async function isTinyAsrLanguageReady(
   language: string,
   modelBaseUrl?: string
 ): Promise<boolean> {
-  const files = requiredTinyAsrFilesForLanguage(language);
+  const starter = readTinyAsrStarterLanguage();
+  const files = requiredTinyAsrFilesForLanguage(language, starter);
   return hasCachedTinyAsrFiles(files, modelBaseUrl);
 }
 
@@ -140,6 +162,7 @@ export async function downloadTinyAsrLanguage(
       type: "download",
       requestId,
       language,
+      starterLanguage: readTinyAsrStarterLanguage(),
       ...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {})
     });
   });
@@ -261,6 +284,7 @@ export class TinyAsrLiveTranscriber implements LiveTranscriber {
         type: "start",
         runId,
         language,
+        starterLanguage: readTinyAsrStarterLanguage(),
         ...(this.options.modelBaseUrl ? { modelBaseUrl: this.options.modelBaseUrl } : {})
       });
 
@@ -393,6 +417,7 @@ export class TinyAsrLiveTranscriber implements LiveTranscriber {
       run.detectedLang = detectedLang;
       this.lastDetectedLang = detectedLang;
       this.usedLangs.add(detectedLang);
+      saveTinyAsrLastDetectedLanguage(detectedLang);
     }
 
     let replaced = mode === "replace";

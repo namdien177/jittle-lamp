@@ -290,10 +290,9 @@ function pickFirstLanguage(offered: readonly string[]): string | null {
   if (settings.language !== null && offered.includes(settings.language)) {
     return settings.language;
   }
-  if (useTinyAsr && offered.includes("en-vi")) {
-    const preferredBases = new Set(navigator.languages.map((tag) => tag.split("-")[0]?.toLowerCase()));
-    if (preferredBases.has("vi") && preferredBases.has("en")) return "en-vi";
-  }
+  // Auto-detect is the best default for TinyASR: it handles English, Vietnamese, and 15+ languages
+  // without forcing users to lock a single language up front, and can be changed anytime in Voice setup.
+  if (useTinyAsr && offered.includes("auto")) return "auto";
   if (settings.language === null) return pickSpokenLanguage(navigator.languages, offered);
   return pickSpokenLanguage([settings.language, ...navigator.languages], offered);
 }
@@ -461,7 +460,7 @@ function describeLanguage(): Note {
     case "needs-download":
       return {
         text: useTinyAsr
-          ? "Downloads the on-device TinyASR model once and keeps it in this browser. No audio leaves your computer."
+          ? "Downloads the on-device TinyASR model once (no audio leaves your computer). You can change this anytime from Voice setup in the transcript panel."
           : "Chrome needs to download this language first."
       };
     case "downloading":
@@ -474,7 +473,7 @@ function describeLanguage(): Note {
     case "ready":
       return {
         text: useTinyAsr
-          ? "Ready on this computer (TinyASR on-device)."
+          ? "Ready on this computer (TinyASR on-device). You can change this anytime from Voice setup in the transcript panel."
           : "Ready to use on this computer."
       };
     case "failed":
