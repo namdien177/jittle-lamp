@@ -4,7 +4,8 @@ import {
   MAX_AUTO_VOICE_DURATION_SECONDS,
   voiceModelIdProblem,
   type UpdateVoiceTranscriptionSettingsRequest,
-  type VoiceTranscriptionLanguageMode
+  type VoiceTranscriptionLanguageMode,
+  type VoiceTranscriptionModelOption
 } from "@jittle-lamp/shared";
 
 import { Badge } from "../../components/ui/badge";
@@ -31,6 +32,7 @@ import { useQueryClient } from "@tanstack/react-query";
 // only on voice recordings strictly under 5 minutes).
 
 const CUSTOM_MODEL_OPTION = "__custom__";
+const EMPTY_MODELS: readonly VoiceTranscriptionModelOption[] = [];
 
 type FormState = {
   enabled: boolean;
@@ -89,7 +91,7 @@ export function VoiceTranscriptionCard(props: { canManage: boolean }): React.JSX
   const [form, setForm] = useState<FormState>(emptyForm);
   const [refreshing, setRefreshing] = useState(false);
 
-  const catalogModels = models.data?.models ?? [];
+  const catalogModels = models.data?.models ?? EMPTY_MODELS;
   const catalogIds = useMemo(() => new Set(catalogModels.map((entry) => entry.id)), [catalogModels]);
 
   useEffect(() => {

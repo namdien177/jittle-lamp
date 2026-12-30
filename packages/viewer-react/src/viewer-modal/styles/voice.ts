@@ -48,7 +48,23 @@ export const voiceStyles = `
 .jl-vm-row-said:has(+ .jl-vm-row[data-nested="true"]) > .jl-vm-row-icon::after { top: 28px; }
 
 /* The transcript reads as text. */
-.jl-vm-transcript-banner { flex: 0 0 auto; border-bottom: 1px solid var(--jl-vm-border); background: color-mix(in srgb, var(--jl-vm-surface, var(--jl-vm-bg)) 92%, var(--jl-vm-accent) 8%); padding: 8px 12px; font-size: var(--jl-vm-fs-small); }
+.jl-vm-stream-transcript { flex-direction: column; }
+.jl-vm-transcript-banner { flex: 0 0 auto; border-bottom: 1px solid var(--jl-vm-border); background: var(--jl-vm-bg); padding: 8px 12px; font-size: var(--jl-vm-fs-small); }
+.jl-vm-transcript-banner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.jl-vm-transcript-banner-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--jl-vm-muted); }
+.jl-vm-transcript-banner-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--jl-vm-text); }
+.jl-vm-transcript-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+:is(.jl-vm-modal, .jl-vm-root) .jl-vm-transcript-select { height: 26px; padding: 0 8px; border: 1px solid var(--jl-vm-border-strong); border-radius: 6px; background: var(--jl-vm-bg); color: var(--jl-vm-text); font-size: var(--jl-vm-fs-small); font-weight: 500; cursor: pointer; }
+:is(.jl-vm-modal, .jl-vm-root) .jl-vm-transcript-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--jl-vm-border-strong); border-radius: 6px; background: var(--jl-vm-bg); color: var(--jl-vm-text); font-size: var(--jl-vm-fs-small); font-weight: 500; transition: background 120ms ease, border-color 120ms ease; }
+:is(.jl-vm-modal, .jl-vm-root) .jl-vm-transcript-btn:hover:not(:disabled) { background: var(--jl-vm-hover); }
+:is(.jl-vm-modal, .jl-vm-root) .jl-vm-transcript-btn-primary { border-color: var(--jl-vm-accent); background: var(--jl-vm-accent); color: #fff; }
+:is(.jl-vm-modal, .jl-vm-root) .jl-vm-transcript-btn-primary:hover:not(:disabled) { opacity: 0.92; background: var(--jl-vm-accent); color: #fff; }
+.jl-vm-transcript-progress { display: grid; gap: 4px; margin-top: 6px; }
+.jl-vm-transcript-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--jl-vm-muted); }
+.jl-vm-transcript-progress-track { height: 4px; overflow: hidden; border-radius: 999px; background: var(--jl-vm-selected); }
+.jl-vm-transcript-progress-fill { height: 100%; border-radius: 999px; background: var(--jl-vm-accent); transition: width 200ms ease; }
+.jl-vm-transcript-note { margin: 6px 0 0; color: var(--jl-vm-muted); line-height: 1.4; }
+.jl-vm-transcript-error { margin: 6px 0 0; color: var(--jl-vm-error, #e5484d); line-height: 1.4; }
 .jl-vm-transcript { padding: 8px 8px 24px; }
 :is(.jl-vm-modal, .jl-vm-root) .jl-vm-line { position: relative; display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 4px 10px 4px 12px; border-radius: 7px; font-size: calc(13.25px * var(--jl-font-scale, 1)); line-height: 1.55; content-visibility: auto; contain-intrinsic-size: auto 29px; }
 :is(.jl-vm-modal, .jl-vm-root) .jl-vm-line[data-after-pause="true"] { margin-top: 14px; }

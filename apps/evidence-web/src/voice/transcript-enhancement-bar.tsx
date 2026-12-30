@@ -233,13 +233,13 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
   };
 
   return (
-    <div className="grid gap-1.5" data-testid="voice-enhancement-bar">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+    <div data-testid="voice-enhancement-bar">
+      <div className="jl-vm-transcript-banner-row">
+        <div className="jl-vm-transcript-banner-meta">
           {serverRunning ? (
             <>
-              <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden />
-              <span className="truncate font-medium text-foreground">
+              <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+              <span className="jl-vm-transcript-banner-status">
                 Transcribing with OpenAI
                 {latestJob?.requestedModel && latestJob.requestedModel !== "auto"
                   ? ` (${latestJob.requestedModel.replace(/^openai\//, "")})`
@@ -248,17 +248,17 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
               </span>
             </>
           ) : (
-            <span className="truncate font-medium text-foreground">{describeTranscriptOrigin(voice)}</span>
+            <span className="jl-vm-transcript-banner-status">{describeTranscriptOrigin(voice)}</span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="jl-vm-transcript-banner-actions">
           <select
             aria-label="Transcription language"
             value={languageMode}
             disabled={localBusy || serverRunning}
             onChange={(event) => setLanguageMode(event.target.value as VoiceTranscriptionLanguageMode)}
-            className="h-6 rounded border border-border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:border-primary"
+            className="jl-vm-transcript-select"
           >
             {LANGUAGE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -268,12 +268,8 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
           </select>
 
           {localBusy ? (
-            <button
-              type="button"
-              onClick={cancelLocal}
-              className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted"
-            >
-              <Square className="size-3" aria-hidden />
+            <button type="button" onClick={cancelLocal} className="jl-vm-transcript-btn">
+              <Square size={12} aria-hidden />
               Stop
             </button>
           ) : loadVoice ? (
@@ -282,9 +278,9 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
               disabled={serverRunning}
               onClick={() => void runLocalWhisper()}
               title="Run embedded Whisper Small locally in this browser (WebGPU / WASM)"
-              className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+              className="jl-vm-transcript-btn"
             >
-              <Cpu className="size-3" aria-hidden />
+              <Cpu size={13} aria-hidden />
               Whisper Small
             </button>
           ) : null}
@@ -295,9 +291,9 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
               disabled={serverRunning || localBusy}
               onClick={() => void runServerAi()}
               title="Re-transcribe on the server with your organisation's OpenAI BYOK key"
-              className="inline-flex h-6 items-center gap-1 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              className="jl-vm-transcript-btn jl-vm-transcript-btn-primary"
             >
-              <Sparkles className="size-3" aria-hidden />
+              <Sparkles size={13} aria-hidden />
               OpenAI AI
             </button>
           ) : null}
@@ -305,34 +301,31 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
       </div>
 
       {localBusy && localProgress ? (
-        <div className="grid gap-1" role="status" aria-live="polite">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="jl-vm-transcript-progress" role="status" aria-live="polite">
+          <div className="jl-vm-transcript-progress-row">
             <span className="truncate">{localProgress.detail}</span>
-            {localProgress.percent !== null ? <span className="tabular-nums">{localProgress.percent}%</span> : null}
+            {localProgress.percent !== null ? <span className="jl-vm-num">{localProgress.percent}%</span> : null}
           </div>
-          <div className="h-1 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-[width] duration-200"
-              style={{ width: `${localProgress.percent ?? 28}%` }}
-            />
+          <div className="jl-vm-transcript-progress-track">
+            <div className="jl-vm-transcript-progress-fill" style={{ width: `${localProgress.percent ?? 28}%` }} />
           </div>
         </div>
       ) : null}
 
       {!localBusy && !serverRunning && latestJob?.status === "skipped" && latestJob.errorCode === "OVER_DURATION_LIMIT" ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="jl-vm-transcript-note">
           Server auto-AI skips recordings 5 min or longer. Use Whisper Small to transcribe locally.
         </p>
       ) : null}
 
       {!localBusy && !serverRunning && !errorMessage && latestJob?.status === "failed" && latestJob.errorMessage ? (
-        <p className="text-xs text-destructive" role="status">
+        <p className="jl-vm-transcript-error" role="status">
           OpenAI transcription failed: {latestJob.errorMessage}
         </p>
       ) : null}
 
       {errorMessage ? (
-        <p className="text-xs text-destructive" role="status">
+        <p className="jl-vm-transcript-error" role="status">
           {errorMessage}
         </p>
       ) : null}

@@ -21,7 +21,9 @@ test("admin configures OpenAI BYOK voice transcription settings with reactive mo
 
   // Persists across reload.
   await page.reload();
-  await expect(page.getByRole("checkbox", { name: "Enable server-side OpenAI transcription" })).toBeChecked();
+  const reloadedToggle = page.getByRole("checkbox", { name: "Enable server-side OpenAI transcription" });
+  await expect(reloadedToggle).toBeChecked();
+  await page.getByText("Voice transcription (OpenAI BYOK)").scrollIntoViewIfNeeded();
 });
 
 test("recording with voice (even without live lines) offers the Transcript tab with Whisper Small and serves the worker bundle", async ({

@@ -181,7 +181,7 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
   const [voiceOverride, setVoiceOverride] = useState<ArchiveVoice | null>(null);
   useEffect(() => {
     setVoiceOverride(null);
-  }, [initialArchive]);
+  }, [initialArchive.sessionId]);
   const loadedArchive = useMemo(
     () => (voiceOverride ? { ...initialArchive, voice: voiceOverride } : initialArchive),
     [initialArchive, voiceOverride]

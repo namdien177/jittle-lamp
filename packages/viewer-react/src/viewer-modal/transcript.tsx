@@ -106,7 +106,7 @@ export function Transcript(props: ViewerModalProps & { shortcutsEnabled: boolean
   const tabbableId = rows.some((row) => row.id === activeItemId) ? activeItemId : rows[0]?.id;
   const emptyMessage = props.searchQuery.trim() ? "Nothing matches." : "No transcript lines yet.";
   return (
-    <div className="jl-vm-stream">
+    <div className="jl-vm-stream jl-vm-stream-transcript">
       {props.transcriptBanner ? <div className="jl-vm-transcript-banner">{props.transcriptBanner}</div> : null}
       <div
         className="jl-vm-list jl-vm-transcript"
