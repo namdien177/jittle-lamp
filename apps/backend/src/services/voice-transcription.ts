@@ -524,7 +524,7 @@ export const saveBrowserVoiceTranscript = async (input: {
 		...archive.voice,
 		language: input.request.language ?? archive.voice.language,
 		lines: normalizedLines,
-		source: "browser-whisper",
+		source: "browser-tinyasr",
 		model: input.request.model,
 		transcribedAt: new Date(now).toISOString(),
 	};
@@ -541,7 +541,7 @@ export const saveBrowserVoiceTranscript = async (input: {
 	return {
 		evidenceId: input.evidenceId,
 		lineCount,
-		source: "browser-whisper",
+		source: "browser-tinyasr",
 		model: input.request.model,
 		updatedAt: now,
 	};
@@ -1019,7 +1019,7 @@ export const createVoiceTranscriber = (input: {
 			const minutes = Math.round((maxMs / 60_000) * 10) / 10;
 			return {
 				code: "OVER_DURATION_LIMIT",
-				message: `Server voice transcription only runs on voice recordings under ${minutes} minutes. Use on-device Whisper Small in the viewer instead.`,
+				message: `Server voice transcription only runs on voice recordings under ${minutes} minutes. Use on-device TinyASR in the viewer instead.`,
 			};
 		}
 		const usage = await readVoiceUsage(db, orgId, now());

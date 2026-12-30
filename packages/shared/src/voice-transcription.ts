@@ -4,7 +4,7 @@ import { voiceLevelsPerSecond, voiceLineSchema } from "./voice";
 
 // Server-side BYOK voice transcription contracts (OpenAI first, reactive model selection,
 // automatic only for recordings with voice strictly under 5 minutes) and browser-side
-// Whisper Small persistence contracts.
+// TinyASR persistence contracts.
 
 export const MAX_AUTO_VOICE_DURATION_SECONDS = 300;
 export const MAX_AUTO_VOICE_DURATION_MS = MAX_AUTO_VOICE_DURATION_SECONDS * 1_000;
@@ -135,14 +135,14 @@ export type TriggerVoiceTranscriptionRequest = z.infer<typeof triggerVoiceTransc
 export const saveBrowserVoiceTranscriptRequestSchema = z.object({
   lines: z.array(voiceLineSchema).max(5_000),
   language: z.string().min(2).max(35).nullable().default(null),
-  model: z.string().trim().min(1).max(120).default("onnx-community/whisper-small")
+  model: z.string().trim().min(1).max(120).default("tinyasr/vi")
 });
 export type SaveBrowserVoiceTranscriptRequest = z.infer<typeof saveBrowserVoiceTranscriptRequestSchema>;
 
 export const saveBrowserVoiceTranscriptResponseSchema = z.object({
   evidenceId: z.string().min(1),
   lineCount: z.number().int().nonnegative(),
-  source: z.literal("browser-whisper"),
+  source: z.literal("browser-tinyasr"),
   model: z.string().min(1),
   updatedAt: z.number().int()
 });

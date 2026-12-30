@@ -22,7 +22,7 @@ export const voiceLineSchema = z.object({
   text: z.string().trim().min(1).max(500)
 });
 
-export const voiceTranscriptSourceSchema = z.enum(["live", "server-ai", "browser-whisper"]);
+export const voiceTranscriptSourceSchema = z.enum(["live", "server-ai", "browser-tinyasr", "browser-whisper"]);
 export type VoiceTranscriptSource = z.infer<typeof voiceTranscriptSourceSchema>;
 
 export const archiveVoiceSchema = z.object({

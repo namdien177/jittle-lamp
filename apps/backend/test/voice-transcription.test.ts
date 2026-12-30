@@ -108,7 +108,7 @@ const makeArchive = (input: {
 	...(input.voice ? { voice: input.voice } : {}),
 });
 
-describe("server-side BYOK voice transcription & browser Whisper persistence", () => {
+describe("server-side BYOK voice transcription & browser TinyASR persistence", () => {
 	let app: ReturnType<typeof createApp>["app"];
 	let db: NonNullable<ReturnType<typeof createDb>>;
 	let voiceTranscriber: NonNullable<
@@ -678,10 +678,10 @@ describe("server-side BYOK voice transcription & browser Whisper persistence", (
 		expect(manualRes.status).toBe(429);
 	});
 
-	it("persists browser Whisper Small transcripts to the S3 archive with secret masking", async () => {
+	it("persists browser TinyASR transcripts to the S3 archive with secret masking", async () => {
 		const uploaded = await uploadRecording({
-			sessionId: "sess-whisper-local-001",
-			videoDurationMs: 420_000, // 7 minutes: skipped by server auto-AI, fine for local Whisper Small!
+			sessionId: "sess-tinyasr-local-001",
+			videoDurationMs: 420_000, // 7 minutes: skipped by server auto-AI, fine for local TinyASR!
 			voice: {
 				mimeType: "audio/webm",
 				startOffsetMs: 0,
@@ -697,7 +697,7 @@ describe("server-side BYOK voice transcription & browser Whisper persistence", (
 			`/evidences/${uploaded.evidenceId}/voice-transcript`,
 			{
 				language: "mul",
-				model: "onnx-community/whisper-small",
+				model: "tinyasr/en-vi",
 				lines: [
 					{
 						id: "w-1",
@@ -715,8 +715,8 @@ describe("server-side BYOK voice transcription & browser Whisper persistence", (
 			model: string;
 		};
 		expect(saved.lineCount).toBe(1);
-		expect(saved.source).toBe("browser-whisper");
-		expect(saved.model).toBe("onnx-community/whisper-small");
+		expect(saved.source).toBe("browser-tinyasr");
+		expect(saved.model).toBe("tinyasr/en-vi");
 
 		const archiveSession = uploaded.uploadSessions.find(
 			(s) => s.key === "archive",
@@ -725,7 +725,7 @@ describe("server-side BYOK voice transcription & browser Whisper persistence", (
 		const updatedArchive = parseSessionArchiveJson(
 			new TextDecoder().decode(objects.get(archiveSession.storageKey)),
 		);
-		expect(updatedArchive.voice?.source).toBe("browser-whisper");
+		expect(updatedArchive.voice?.source).toBe("browser-tinyasr");
 		expect(updatedArchive.voice?.lines[0]?.text).toBe(
 			"Mình login với otp: **** rồi bấm Save",
 		);

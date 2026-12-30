@@ -124,7 +124,7 @@ export type ViewerModalProps = {
   /** Reads the voice file; it is asked for once someone wants to hear it. Keep it stable. */
   loadVoice?: LoadVoice | null;
   onDownloadSubtitles?: () => void;
-  /** Optional status and actions pinned above the Transcript tab (e.g. AI or Whisper Small re-transcription). */
+  /** Optional status and actions pinned above the Transcript tab (e.g. OpenAI or TinyASR re-transcription). */
   transcriptBanner?: React.ReactNode;
   onVideoTimeUpdate: () => void;
   onVideoReady?: () => void;

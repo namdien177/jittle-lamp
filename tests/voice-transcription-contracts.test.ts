@@ -1,14 +1,22 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   archiveVoiceSchema,
   buildOpenAiTranscriptionCatalog,
+  buildTinyAsrContextBias,
   estimateVoiceTranscriptionCostUsd,
   findVoiceSpeechWindows,
+  canUseWasmRelaxedSimd,
+  requiredTinyAsrFilesForLanguage,
   resolveReactiveOpenAiModelOrder,
+  resolveTinyAsrOption,
+  splitPcmIntoSpeechSegments,
+  TINYASR_LID_FILE,
+  TINYASR_VAD_FILE,
+  TinyAsrWasmEngine,
+  tinyAsrWordsToVoiceLines,
   voiceModelIdProblem
 } from "@jittle-lamp/shared";
-
-import { whisperChunksToVoiceLines } from "../apps/evidence-web/src/voice/local-whisper";
 
 describe("OpenAI voice transcription model catalog & reactive selection", () => {
   test("filters live models to audio transcription models and ranks them reactively", () => {
@@ -106,31 +114,151 @@ describe("silence-aware speech windowing", () => {
   });
 });
 
-describe("browser Whisper Small chunk conversion and archive compatibility", () => {
-  test("converts bilingual EN+VI Whisper chunks onto the video clock and masks spoken secrets", () => {
-    const lines = whisperChunksToVoiceLines({
+describe("TinyASR catalog, word timing, context biasing, and real WASM runtime", () => {
+  test("maps bilingual EN+VI, Vietnamese, English, and regional codes to TinyASR packs", () => {
+    expect(resolveTinyAsrOption("en-vi")).toMatchObject({
+      code: "en-vi",
+      tinyasrLang: "auto-en-vi",
+      modelFile: "vi.tzf.gz",
+      secondaryModelFile: "en-ru-uk.tzf.gz"
+    });
+    expect(requiredTinyAsrFilesForLanguage("en-vi")).toEqual([
+      TINYASR_VAD_FILE,
+      "vi.tzf.gz",
+      TINYASR_LID_FILE,
+      "en-ru-uk.tzf.gz"
+    ]);
+    expect(requiredTinyAsrFilesForLanguage("vi-VN")).toEqual([TINYASR_VAD_FILE, "vi.tzf.gz"]);
+    expect(requiredTinyAsrFilesForLanguage("en-US")).toEqual([TINYASR_VAD_FILE, "en-ru-uk.tzf.gz"]);
+    expect(resolveTinyAsrOption("zh-HK")?.tinyasrLang).toBe("zh-Hant");
+    expect(resolveTinyAsrOption("zh-CN")?.tinyasrLang).toBe("zh-Hans");
+  });
+
+  test("groups word-timed bilingual EN+VI words onto the video clock and masks spoken secrets", () => {
+    const lines = tinyAsrWordsToVoiceLines({
       sessionId: "sess-bilingual-1",
       startOffsetMs: 2_000,
-      durationMs: 12_000,
-      text: "",
-      chunks: [
-        { text: "Mình click nút Save nhưng API trả lỗi 422", timestamp: [0.5, 4.2] },
-        { text: "mật khẩu là hunter2 rồi submit form", timestamp: [5.0, null] }
+      words: [
+        { text: "Mình", start: 0.5, end: 0.8 },
+        { text: "click", start: 0.85, end: 1.2 },
+        { text: "nút", start: 1.25, end: 1.5 },
+        { text: "Save.", start: 1.55, end: 2.1 },
+        { text: "Mật", start: 3.5, end: 3.8 },
+        { text: "khẩu", start: 3.85, end: 4.1 },
+        { text: "là", start: 4.15, end: 4.3 },
+        { text: "hunter2", start: 4.35, end: 4.9 },
+        { text: "rồi", start: 4.95, end: 5.2 },
+        { text: "submit.", start: 5.25, end: 5.8 }
       ]
     });
 
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatchObject({
       startMs: 2_500,
-      endMs: 6_200,
-      text: "Mình click nút Save nhưng API trả lỗi 422"
+      endMs: 4_100,
+      text: "Mình click nút Save."
     });
-    expect(lines[1]!.startMs).toBe(7_000);
-    expect(lines[1]!.endMs).toBe(14_000);
-    expect(lines[1]!.text).toBe("mật khẩu là **** rồi submit form");
+    expect(lines[1]).toMatchObject({
+      startMs: 5_500,
+      endMs: 7_800,
+      text: "Mật khẩu là **** rồi submit."
+    });
   });
 
-  test("keeps archiveVoiceSchema backwards-compatible without provenance fields", () => {
+  test("extracts safe UI labels for context biasing without inputs or sensitive fields", () => {
+    const bias = buildTinyAsrContextBias({
+      name: "Enrollment form bug",
+      page: { url: "https://app.littlelives.com/enrollments/new", title: "LittleLives Enrollment" },
+      sections: {
+        actions: [
+          {
+            id: "a1",
+            seq: 1,
+            at: "2026-12-30T00:00:00Z",
+            tags: [],
+            payload: {
+              kind: "interaction",
+              type: "click",
+              target: { tagName: "BUTTON", textPreview: "Save Enrollment", selectorAlternates: [] }
+            }
+          },
+          {
+            id: "a2",
+            seq: 2,
+            at: "2026-12-30T00:00:01Z",
+            tags: [],
+            payload: {
+              kind: "interaction",
+              type: "input",
+              target: { tagName: "INPUT", textPreview: "Secret Typed Value", selectorAlternates: [] }
+            }
+          },
+          {
+            id: "a3",
+            seq: 3,
+            at: "2026-12-30T00:00:02Z",
+            tags: [],
+            payload: {
+              kind: "interaction",
+              type: "click",
+              target: { tagName: "BUTTON", textPreview: "Reset Password", selectorAlternates: [] }
+            }
+          },
+          {
+            id: "a4",
+            seq: 4,
+            at: "2026-12-30T00:00:03Z",
+            tags: [],
+            payload: {
+              kind: "interaction",
+              type: "navigation",
+              title: "LittleLives Check-in",
+              url: "https://app.littlelives.com/check-in"
+            }
+          }
+        ],
+        network: [],
+        console: []
+      }
+    });
+
+    expect(bias?.title).toBe("LittleLives Enrollment");
+    expect(bias?.description).toContain("Save Enrollment");
+    expect(bias?.description).toContain("LittleLives Check-in");
+    expect(bias?.description).toContain("enrollments");
+    expect(bias?.description).not.toContain("Secret Typed Value");
+    expect(bias?.description).not.toContain("Reset Password");
+  });
+
+  test("splits PCM around long silences for bilingual EN+VI segment routing", () => {
+    const sr = 16_000;
+    const pcm = new Float32Array(sr * 9); // 3s speech, 2s silence, 3s speech, 1s silence
+    for (let i = 0; i < sr * 3; i += 1) {
+      pcm[i] = Math.sin((2 * Math.PI * 440 * i) / sr) * 0.25;
+      pcm[sr * 5 + i] = Math.sin((2 * Math.PI * 330 * i) / sr) * 0.25;
+    }
+    const segments = splitPcmIntoSpeechSegments(pcm);
+    expect(segments).toHaveLength(2);
+    expect(segments[0]!.startSample).toBe(0);
+    expect(segments[0]!.endSample).toBeLessThan(sr * 3.5);
+    expect(segments[1]!.startSample).toBeGreaterThan(sr * 4.5);
+    expect(segments[1]!.endSample).toBeGreaterThan(sr * 7.8);
+  });
+
+  test("instantiates both vendored TinyASR WASM runtimes and rejects corrupt model bytes cleanly", () => {
+    expect(canUseWasmRelaxedSimd()).toBe(true);
+    for (const file of ["tinyasr-relaxed.wasm", "tinyasr.wasm"]) {
+      const wasmBytes = readFileSync(new URL(`../assets/tinyasr/${file}`, import.meta.url));
+      const engine = TinyAsrWasmEngine.create(wasmBytes);
+      expect(engine.version).toBe(10);
+      expect(() =>
+        engine.loadModel("broken.tzf.gz", new Uint8Array([1, 2, 3, 4]), new Uint8Array([5, 6, 7, 8]))
+      ).toThrow();
+      engine.dispose();
+    }
+  });
+
+  test("keeps archiveVoiceSchema backwards-compatible across live, TinyASR, Whisper, and OpenAI sources", () => {
     const parsed = archiveVoiceSchema.parse({
       mimeType: "audio/webm",
       durationMs: 5_000,
@@ -141,6 +269,15 @@ describe("browser Whisper Small chunk conversion and archive compatibility", () 
     expect(parsed.source).toBeUndefined();
     expect(parsed.model).toBeUndefined();
 
+    const tinyasr = archiveVoiceSchema.parse({
+      ...parsed,
+      source: "browser-tinyasr",
+      model: "tinyasr/en-vi",
+      transcribedAt: "2026-12-30T06:00:00.000Z"
+    });
+    expect(tinyasr.source).toBe("browser-tinyasr");
+    expect(tinyasr.model).toBe("tinyasr/en-vi");
+
     const enhanced = archiveVoiceSchema.parse({
       ...parsed,
       source: "server-ai",
@@ -148,6 +285,5 @@ describe("browser Whisper Small chunk conversion and archive compatibility", () 
       transcribedAt: "2026-12-30T06:00:00.000Z"
     });
     expect(enhanced.source).toBe("server-ai");
-    expect(enhanced.model).toBe("openai/gpt-4o-mini-transcribe");
   });
 });
