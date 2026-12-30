@@ -1,7 +1,14 @@
-import { voiceMimeType, type ArchiveVoice, type VoiceCapture } from "@jittle-lamp/shared";
+import {
+  resolveTinyAsrOption,
+  tinyAsrBcp47ForLang,
+  voiceMimeType,
+  type ArchiveVoice,
+  type VoiceCapture,
+  type VoiceLine
+} from "@jittle-lamp/shared";
 
 import { closeMicrophone, describeMicrophoneError, openMicrophone } from "./microphone";
-import { findOnDeviceRecognizer } from "./speech-recognition";
+import { findOnDeviceRecognizer, readLanguageAvailability } from "./speech-recognition";
 import { SpeechTranscriber, type TranscriptState } from "./speech-transcriber";
 import {
   canUseTinyAsrInExtension,
@@ -26,7 +33,9 @@ const noTranscript: TranscriptState = { transcript: "off", message: null };
 
 /** The voice of one recording: its file, its transcript and what others see of them. */
 export class VoiceSession {
-  private readonly transcriber: LiveTranscriber;
+  private readonly primaryTranscriber: LiveTranscriber;
+  private fallbackTranscriber: SpeechTranscriber | null = null;
+  private usingFallback = false;
   private recorder: VoiceRecorder | null = null;
   private capture: VoiceCapture | null = null;
   private elapsedMs: () => number = () => 0;
@@ -45,22 +54,16 @@ export class VoiceSession {
     private readonly monitor: VoiceMonitor
   ) {
     if (canUseTinyAsrInExtension()) {
-      this.transcriber = new TinyAsrLiveTranscriber({
+      this.primaryTranscriber = new TinyAsrLiveTranscriber({
         sessionId,
         elapsedMs: () => this.elapsedMs(),
         onHeard: (lines, interim) => this.monitor.hear(lines, interim),
         onReplace: (lines, interim) => this.monitor.replace(lines, interim),
-        onState: (state) => this.showTranscript(state)
+        onState: (state) => this.handlePrimaryState(state)
       });
     } else {
-      const speech = new SpeechTranscriber({
-        recognizer: findOnDeviceRecognizer(),
-        sessionId,
-        elapsedMs: () => this.elapsedMs(),
-        onHeard: (lines, interim) => this.monitor.hear(lines, interim),
-        onState: (state) => this.showTranscript(state)
-      });
-      this.transcriber = {
+      const speech = this.createSpeechTranscriber();
+      this.primaryTranscriber = {
         get lines() {
           return speech.lines;
         },
@@ -75,6 +78,16 @@ export class VoiceSession {
         finish: () => speech.finish()
       };
     }
+  }
+
+  private createSpeechTranscriber(): SpeechTranscriber {
+    return new SpeechTranscriber({
+      recognizer: findOnDeviceRecognizer(),
+      sessionId: this.sessionId,
+      elapsedMs: () => this.elapsedMs(),
+      onHeard: (lines, interim) => this.monitor.hear(lines, interim),
+      onState: (state) => this.showTranscript(state)
+    });
   }
 
   /** Opens the microphone before the recording starts. Returns why it could not, or null. */
@@ -138,7 +151,9 @@ export class VoiceSession {
       return problem;
     }
 
+    const languageChanged = this.capture?.language !== capture.language;
     this.capture = capture;
+    if (languageChanged) this.usingFallback = false;
     this.problem = null;
     this.isMuted = false;
     this.recorder?.unmute();
@@ -150,24 +165,36 @@ export class VoiceSession {
   async stop(): Promise<VoiceResult> {
     this.isOver = true;
     clearInterval(this.reportTimer);
-    const lastWords = this.transcriber.finish();
+    const lastWords = Promise.all([
+      this.primaryTranscriber.finish(),
+      this.fallbackTranscriber ? this.fallbackTranscriber.finish() : Promise.resolve()
+    ]);
     try {
       const file = await this.recorder?.stop();
       if (!file) return { take: null, problem: this.problem };
       await lastWords;
       if (file.blob.size === 0) return { take: null, problem: "The voice could not be saved." };
 
-      const lines = this.transcriber.lines.slice(0, maxLines);
-      const model = this.transcriber.model;
+      const combinedLines: VoiceLine[] = [
+        ...this.primaryTranscriber.lines,
+        ...(this.fallbackTranscriber?.lines ?? [])
+      ]
+        .toSorted((a, b) => a.startMs - b.startMs)
+        .slice(0, maxLines);
+      const model = this.usingFallback ? null : this.primaryTranscriber.model;
+      const rawLanguage = this.usingFallback
+        ? this.transcribedLanguage
+        : (this.primaryTranscriber.resolvedLanguage ?? this.transcribedLanguage);
+      const language = normalizeArchiveVoiceLanguage(rawLanguage, combinedLines.length);
       const voice: ArchiveVoice = {
         mimeType: voiceMimeType,
         bytes: file.blob.size,
         startOffsetMs: file.startOffsetMs,
         durationMs: file.durationMs,
-        language: this.transcriber.resolvedLanguage ?? this.transcribedLanguage,
+        language,
         levels: file.levels,
-        lines,
-        ...(lines.length > 0 ? { source: "live" as const, transcribedAt: new Date().toISOString() } : {}),
+        lines: combinedLines,
+        ...(combinedLines.length > 0 ? { source: "live" as const, transcribedAt: new Date().toISOString() } : {}),
         ...(model ? { model } : {})
       };
       return { take: { voice, blob: file.blob }, problem: null };
@@ -183,7 +210,8 @@ export class VoiceSession {
   discard(): void {
     this.isOver = true;
     clearInterval(this.reportTimer);
-    this.transcriber.rest();
+    this.primaryTranscriber.rest();
+    this.fallbackTranscriber?.rest();
     this.recorder?.close();
     this.recorder = null;
     this.monitor.end();
@@ -245,6 +273,37 @@ export class VoiceSession {
     this.update();
   }
 
+  private handlePrimaryState(state: TranscriptState): void {
+    if (state.transcript === "unavailable" && !this.usingFallback) {
+      void this.tryChromeFallback(state);
+      return;
+    }
+    this.showTranscript(state);
+  }
+
+  /**
+   * Keeps existing v1.9.0 users working even offline or behind proxies blocking Hugging Face:
+   * if TinyASR cannot download/start and Chrome already has that local language pack installed,
+   * seamlessly hand off to Chrome's on-device SpeechTranscriber.
+   */
+  private async tryChromeFallback(failureState: TranscriptState): Promise<void> {
+    const track = this.recorder?.track;
+    const language = this.capture?.language ?? null;
+    const recognizer = findOnDeviceRecognizer();
+    const isConcreteBcp47 = Boolean(language && language !== "auto" && language !== "en-vi");
+    if (!this.isOver && track && recognizer && isConcreteBcp47 && language) {
+      const availability = await readLanguageAvailability(recognizer, language);
+      if (!this.isOver && availability === "available" && this.recorder?.track === track) {
+        this.usingFallback = true;
+        this.primaryTranscriber.rest();
+        this.fallbackTranscriber ??= this.createSpeechTranscriber();
+        this.fallbackTranscriber.listen({ track, language });
+        return;
+      }
+    }
+    this.showTranscript(failureState);
+  }
+
   private showTranscript(state: TranscriptState): void {
     this.transcript = state;
     if (state.transcript === "on") this.transcribedLanguage = this.capture?.language ?? null;
@@ -254,8 +313,31 @@ export class VoiceSession {
   private update(): void {
     const track = this.recorder?.track;
     const canListen = track && !this.isMuted && !this.isPaused && !this.problem;
-    if (canListen) this.transcriber.listen({ track, language: this.capture?.language ?? null });
-    if (!canListen) this.transcriber.rest();
+    const language = this.capture?.language ?? null;
+
+    if (!canListen) {
+      this.primaryTranscriber.rest();
+      this.fallbackTranscriber?.rest();
+      this.showStatus();
+      return;
+    }
+
+    // If an existing user saved a language TinyASR does not ship, route directly to Chrome's
+    // local recognizer when available instead of failing.
+    const needsFallbackForLanguage = Boolean(
+      canUseTinyAsrInExtension() && language !== null && resolveTinyAsrOption(language) === null
+    );
+    if (this.usingFallback || needsFallbackForLanguage) {
+      this.usingFallback = true;
+      this.primaryTranscriber.rest();
+      this.fallbackTranscriber ??= this.createSpeechTranscriber();
+      this.fallbackTranscriber.listen({ track, language });
+      this.showStatus();
+      return;
+    }
+
+    this.fallbackTranscriber?.rest();
+    this.primaryTranscriber.listen({ track, language });
     this.showStatus();
   }
 
@@ -285,4 +367,15 @@ export class VoiceSession {
     if (this.isPaused) return "paused";
     return "on";
   }
+}
+
+/** Ensures archive.voice.language holds a valid BCP-47 tag (never raw "auto" or "en-vi"). */
+export function normalizeArchiveVoiceLanguage(raw: string | null, lineCount: number): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === "auto" || trimmed === "en-vi") {
+    return lineCount > 0 ? "mul" : null;
+  }
+  return tinyAsrBcp47ForLang(raw);
 }

@@ -14,9 +14,13 @@ import {
   TINYASR_LID_FILE,
   TINYASR_VAD_FILE,
   TinyAsrWasmEngine,
+  tinyAsrBcp47ForLang,
   tinyAsrWordsToVoiceLines,
   voiceModelIdProblem
 } from "@jittle-lamp/shared";
+
+import { normalizeArchiveVoiceLanguage } from "../apps/extension/src/voice-session";
+import { describeVoice } from "../apps/evidence-web/src/evidence-viewer-content";
 
 describe("OpenAI voice transcription model catalog & reactive selection", () => {
   test("filters live models to audio transcription models and ranks them reactively", () => {
@@ -299,5 +303,20 @@ describe("TinyASR catalog, word timing, context biasing, and real WASM runtime",
       transcribedAt: "2026-12-30T06:00:00.000Z"
     });
     expect(enhanced.source).toBe("server-ai");
+  });
+
+  test("normalizes archive language tags and formats multilingual labels cleanly for existing and new recordings", () => {
+    expect(normalizeArchiveVoiceLanguage("auto", 0)).toBeNull();
+    expect(normalizeArchiveVoiceLanguage("auto", 2)).toBe("mul");
+    expect(normalizeArchiveVoiceLanguage("en-vi", 1)).toBe("mul");
+    expect(normalizeArchiveVoiceLanguage("vi", 1)).toBe("vi-VN");
+    expect(normalizeArchiveVoiceLanguage("en-US", 1)).toBe("en-US");
+    expect(tinyAsrBcp47ForLang("auto")).toBe("mul");
+
+    expect(describeVoice({ language: "mul", durationMs: 42_000 })).toBe("Multiple languages, 0:42");
+    expect(describeVoice({ language: "en-vi", durationMs: 42_000 })).toBe("English + Vietnamese, 0:42");
+    expect(describeVoice({ language: "auto", durationMs: 42_000 })).toBe("Auto-detected, 0:42");
+    expect(describeVoice({ language: "vi-VN", durationMs: 42_000 })).toContain("Vietnamese");
+    expect(describeVoice({ language: "en-US", durationMs: 42_000 })).toContain("English");
   });
 });

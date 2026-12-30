@@ -262,6 +262,11 @@ export class TinyAsrLiveTranscriber implements LiveTranscriber {
     this.active = run;
 
     try {
+      // Wait for any previous run's second-pass lines before anchoring baseLineCount.
+      await this.lastFinish;
+      if (run.closed || this.active !== run) return;
+      run.baseLineCount = this.allLines.length;
+
       const context = createSilentAudioContext();
       run.context = context;
       await context.audioWorklet.addModule(extensionUrl("pcm-capture-worklet.js"));

@@ -62,6 +62,8 @@ type ActiveRun = {
   /** Buffered audio kept briefly so auto-detect can switch models and replay without losing words. */
   autoBuffer: Float32Array[];
   autoSamples: number;
+  /** Samples dropped from the front of `pendingAudio` if first-time download exceeded 30 s. */
+  droppedSamples: number;
   lidStep: number;
   lidDone: boolean;
 };
@@ -212,6 +214,7 @@ async function handleStart(message: Extract<IncomingMessage, { type: "start" }>)
     pendingAudio: [],
     autoBuffer: [],
     autoSamples: 0,
+    droppedSamples: 0,
     lidStep: 0,
     lidDone: lidCandidates === null
   };
@@ -335,7 +338,7 @@ async function switchRunLanguage(
       runId: run.runId,
       reset: true,
       detectedLang: run.activeLang,
-      events: replayEvents
+      events: offsetEventTimes(replayEvents, run.droppedSamples / TINYASR_SAMPLE_RATE)
     });
   } catch {
     // Keep going with the existing model if a lazy switch download fails offline.
@@ -390,13 +393,32 @@ function maybeSwitchAutoLanguage(run: ActiveRun): void {
   void switchRunLanguage(run, targetOption.tinyasrLang, targetOption.modelFile, targetOption.name);
 }
 
+function offsetEventTimes(events: TinyAsrSessionEvent[], offsetSec: number): TinyAsrSessionEvent[] {
+  if (offsetSec <= 0 || events.length === 0) return events;
+  return events.map((ev) => {
+    if (ev.type === "commit" || ev.type === "replace") {
+      return {
+        ...ev,
+        words: ev.words.map((w) => ({ ...w, start: w.start + offsetSec, end: w.end + offsetSec }))
+      };
+    }
+    if (ev.type === "eou") {
+      return { ...ev, at: ev.at + offsetSec };
+    }
+    return ev;
+  });
+}
+
 function processAudioChunk(run: ActiveRun, pcm: Float32Array): void {
   if (run.cancelled) return;
   if (!run.ready || !run.session || run.switching) {
-    // Cap backlog at ~30s while downloading/switching so memory stays bounded.
-    if (run.pendingAudio.length < 750) {
-      run.pendingAudio.push(pcm);
+    // Keep the most recent ~30 s while downloading/switching and track any dropped head
+    // so timestamps stay aligned to the video clock even on slow connections.
+    if (run.pendingAudio.length >= 750) {
+      const oldest = run.pendingAudio.shift();
+      if (oldest) run.droppedSamples += oldest.length;
     }
+    run.pendingAudio.push(pcm);
     return;
   }
 
@@ -412,7 +434,7 @@ function processAudioChunk(run: ActiveRun, pcm: Float32Array): void {
       runId: run.runId,
       reset: false,
       detectedLang: run.activeLang,
-      events
+      events: offsetEventTimes(events, run.droppedSamples / TINYASR_SAMPLE_RATE)
     });
   }
 
@@ -432,7 +454,12 @@ function handleFinish(runId: number): void {
   const events = run.session ? run.session.finish() : [];
   run.session?.free();
   run.session = null;
-  post({ type: "finished", runId, detectedLang: run.activeLang, events });
+  post({
+    type: "finished",
+    runId,
+    detectedLang: run.activeLang,
+    events: offsetEventTimes(events, run.droppedSamples / TINYASR_SAMPLE_RATE)
+  });
 }
 
 scope.addEventListener("message", (event: MessageEvent<IncomingMessage>) => {

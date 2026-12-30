@@ -1,4 +1,11 @@
-import { formatRowTime, type PopupVoiceState, type VoiceLine, type VoiceMonitorMessage, type VoiceStatus } from "@jittle-lamp/shared";
+import {
+  formatRowTime,
+  resolveTinyAsrOption,
+  type PopupVoiceState,
+  type VoiceLine,
+  type VoiceMonitorMessage,
+  type VoiceStatus
+} from "@jittle-lamp/shared";
 import { ArrowDown, createElement, Mic, MicOff } from "lucide";
 
 import { LevelMeter, levelMeterStyles } from "./level-meter";
@@ -231,9 +238,15 @@ async function change(request: Parameters<typeof requestRecorder>[0]): Promise<v
   }
 }
 
+function describeConfiguredLanguage(code: string | null): string {
+  if (code === null) return "No transcript";
+  return resolveTinyAsrOption(code)?.name ?? code;
+}
+
 function showVoice(next: PopupVoiceState): void {
   voice = next;
   opensCheckbox.checked = next.opensTranscript;
+  setupButton.title = `Change microphone or language (currently: ${describeConfiguredLanguage(next.language)})`;
   render();
 }
 

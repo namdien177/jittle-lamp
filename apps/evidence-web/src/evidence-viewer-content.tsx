@@ -603,6 +603,10 @@ export function describeVoice(voice: Pick<ArchiveVoice, "language" | "durationMs
 }
 
 function nameLanguage(tag: string): string {
+  const normalized = tag.trim().toLowerCase();
+  if (normalized === "mul") return "Multiple languages";
+  if (normalized === "en-vi") return "English + Vietnamese";
+  if (normalized === "auto") return "Auto-detected";
   try {
     return new Intl.DisplayNames("en", { type: "language" }).of(tag) ?? tag;
   } catch {
