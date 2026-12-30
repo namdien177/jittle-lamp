@@ -815,6 +815,9 @@ export const createTestConfigRoutes = (
 					},
 				});
 				await releaseBudgetBlockedRuns(db, { orgId: who.orgId });
+				if (account.provider === "openai") {
+					ctx.voiceTranscriber?.invalidateModelsCache(who.orgId);
+				}
 				ctx.set.status = 201;
 				return respond(modelAccountSchema, account);
 			}),
@@ -840,6 +843,9 @@ export const createTestConfigRoutes = (
 					message: `Reordered the ${body.provider} model accounts`,
 					metadata: { provider: body.provider, ids: body.ids },
 				});
+				if (body.provider === "openai") {
+					ctx.voiceTranscriber?.invalidateModelsCache(who.orgId);
+				}
 				return respond(
 					z.array(modelAccountSchema),
 					await listModelAccounts(db, who.orgId),
@@ -876,6 +882,9 @@ export const createTestConfigRoutes = (
 					},
 				});
 				await releaseBudgetBlockedRuns(db, { orgId: who.orgId });
+				if (account.provider === "openai") {
+					ctx.voiceTranscriber?.invalidateModelsCache(who.orgId);
+				}
 				return respond(modelAccountSchema, account);
 			}),
 		)
@@ -900,6 +909,9 @@ export const createTestConfigRoutes = (
 				});
 				// Deleting the only over-budget account can leave the runner to report a missing key.
 				await releaseBudgetBlockedRuns(db, { orgId: who.orgId });
+				if (row.provider === "openai") {
+					ctx.voiceTranscriber?.invalidateModelsCache(who.orgId);
+				}
 				return { id: row.id, deleted: true };
 			}),
 		)

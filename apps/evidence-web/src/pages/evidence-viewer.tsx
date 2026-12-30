@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { parseSessionArchiveJson, type ArchiveVoice } from "@jittle-lamp/shared";
 
 import {
   buildTargetEvidenceLlmPrompt,
@@ -149,6 +150,26 @@ function RemoteEvidenceLoader(props: {
     }
   });
 
+  const cloudVoice = useMemo(() => {
+    if (!loaded) return null;
+    return {
+      evidenceId: loaded.evidenceId,
+      orgId: loaded.evidence.orgId,
+      getToken: stableGetToken,
+      reloadVoice: async (): Promise<ArchiveVoice | null> => {
+        const signed = await api.createArtifactReadUrl(
+          stableGetToken,
+          loaded.evidenceId,
+          loaded.archiveArtifact.id,
+          loaded.evidence.orgId
+        );
+        const response = await fetch(signed.url, { cache: "no-store" });
+        if (!response.ok) return null;
+        return parseSessionArchiveJson(await response.text()).voice ?? null;
+      }
+    };
+  }, [loaded, stableGetToken]);
+
   if (auth.isLoaded && !auth.isSignedIn) {
     return <StatusScreen title="Sign in required" detail="Sign in to view this evidence." />;
   }
@@ -279,6 +300,7 @@ function RemoteEvidenceLoader(props: {
         recordingBytesInitial={loaded.session.recordingBytes}
         fetchVideoBytes={fetchVideoBytes}
         loadVoice={loaded.session.loadVoice}
+        cloudVoice={cloudVoice}
         onVideoError={handleVideoError}
         onClose={close}
         closeLabel="Back to recordings"

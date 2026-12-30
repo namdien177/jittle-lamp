@@ -104,8 +104,10 @@ export function Transcript(props: ViewerModalProps & { shortcutsEnabled: boolean
   useShortcuts({ ArrowDown: () => move(1), ArrowUp: () => move(-1) }, props.shortcutsEnabled);
 
   const tabbableId = rows.some((row) => row.id === activeItemId) ? activeItemId : rows[0]?.id;
+  const emptyMessage = props.searchQuery.trim() ? "Nothing matches." : "No transcript lines yet.";
   return (
-    <div className="jl-vm-stream">
+    <div className="jl-vm-stream jl-vm-stream-transcript">
+      {props.transcriptBanner ? <div className="jl-vm-transcript-banner">{props.transcriptBanner}</div> : null}
       <div
         className="jl-vm-list jl-vm-transcript"
         ref={listRef}
@@ -126,7 +128,7 @@ export function Transcript(props: ViewerModalProps & { shortcutsEnabled: boolean
           if (event.target === event.currentTarget) onUserScroll?.();
         }}
       >
-        {rows.length === 0 ? <p className="jl-vm-empty">Nothing matches.</p> : null}
+        {rows.length === 0 ? <p className="jl-vm-empty">{emptyMessage}</p> : null}
         {rows.map((row, index) => (
           <Line
             key={row.id}

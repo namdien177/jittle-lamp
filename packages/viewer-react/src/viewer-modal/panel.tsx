@@ -42,7 +42,7 @@ function clampWidth(width: number): number {
 export function panelTabs(props: ViewerModalProps): Array<TabItem<ViewerTab>> {
   const tabs: Array<TabItem<ViewerTab>> = [
     { id: "activity", label: "Activity", hint: "What happened, in order" },
-    ...(props.voice && props.voice.lines.length > 0 ? [{ id: "transcript" as const, label: "Transcript" }] : []),
+    ...(props.voice && (props.voice.lines.length > 0 || Boolean(props.transcriptBanner)) ? [{ id: "transcript" as const, label: "Transcript" }] : []),
     { id: "network", label: "Requests", count: props.tabCounts.network },
     { id: "console", label: "Console", count: props.tabCounts.console }
   ];

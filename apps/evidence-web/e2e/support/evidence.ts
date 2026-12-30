@@ -14,9 +14,16 @@ export function sampleArchive(changes: Partial<SessionArchive> = {}): SessionArc
   return { ...archive, sessionId: `e2e-${randomUUID()}`, ...changes };
 }
 
-export function zipRecording(archive: unknown): Buffer {
+export function zipRecording(archive: unknown, voiceBytes?: Uint8Array): Buffer {
   return Buffer.from(
-    zipSync({ "session.archive.json": strToU8(JSON.stringify(archive)), "recording.webm": new Uint8Array(readShared("recording.webm")) }, { level: 0 })
+    zipSync(
+      {
+        "session.archive.json": strToU8(JSON.stringify(archive)),
+        "recording.webm": new Uint8Array(readShared("recording.webm")),
+        ...(voiceBytes ? { "voice.webm": voiceBytes } : {})
+      },
+      { level: 0 }
+    )
   );
 }
 

@@ -42,6 +42,8 @@ export const testAdminKeys = {
   modelSettings: (orgId: string | null) => testKeys.modelSettings(orgId),
   modelPrices: (orgId: string | null) => testKeys.modelPrices(orgId),
   modelAccounts: (orgId: string | null) => testKeys.modelAccounts(orgId),
+  voiceSettings: (orgId: string | null) => testKeys.voiceSettings(orgId),
+  voiceModels: (orgId: string | null) => testKeys.voiceModels(orgId),
   modelCosts: (orgId: string | null, from: number, to: number) => testKeys.modelCosts(orgId, from, to),
   runnerPools: (orgId: string | null) => testKeys.runnerPools(orgId),
   notifications: (orgId: string | null) => testKeys.notifications(orgId),
@@ -135,6 +137,10 @@ export const useModelSettings = () => useOrgQuery(testAdminKeys.modelSettings, t
 export const useModelPrices = () => useOrgQuery(testAdminKeys.modelPrices, testAdminApi.listModelPrices);
 // Cooldowns and spend change as runs finish; refetch while the page is open.
 export const useModelAccounts = () => useOrgQuery(testAdminKeys.modelAccounts, testAdminApi.listModelAccounts, { refetchInterval: 30_000 });
+export const useVoiceTranscriptionSettings = () =>
+  useOrgQuery(testAdminKeys.voiceSettings, testAdminApi.getVoiceTranscriptionSettings, { refetchInterval: 30_000 });
+export const useVoiceTranscriptionModels = () =>
+  useOrgQuery(testAdminKeys.voiceModels, (getToken) => testAdminApi.listVoiceTranscriptionModels(getToken, false));
 export const useRunnerPools = () => useOrgQuery(testAdminKeys.runnerPools, testAdminApi.listRunnerPools, { refetchInterval: data => data?.some(pool => pool.targetVersion && pool.updateProgress?.phase !== "completed") ? 2_000 : 15_000 });
 export const useNotificationChannels = () => useOrgQuery(testAdminKeys.notificationChannels, testAdminApi.listNotificationChannels, { retry: false });
 export const useNotificationSubscriptions = () => useOrgQuery(testAdminKeys.notificationSubscriptions, testAdminApi.getNotificationSubscriptions);

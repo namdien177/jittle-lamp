@@ -16,6 +16,7 @@ import { AdminCard, ErrorNote, ReadOnlyNotice, pressable } from "../../test-case
 import { modelFormRequirements, modelPresets, presetForModels, providerFromModelId, type ModelFormState } from "../../test-config/config-ui";
 import { ModelAccountsCard } from "./model-accounts";
 import { ModelPricesCard } from "./model-prices";
+import { VoiceTranscriptionCard } from "./voice-transcription-card";
 
 // Settings → AI model (design.md §9.3): the act and judge model ids, and the organisation's model
 // accounts for their providers. Keys live on the accounts; a run tries them in priority order and
@@ -151,6 +152,7 @@ export function SettingsTestAiModelPage(): React.JSX.Element {
         )}
       </AdminCard>
       <ModelAccountsCard canManage={canManage} actModel={saved?.actModel ?? form.actModel} judgeModel={saved?.judgeModel ?? form.judgeModel} />
+      <VoiceTranscriptionCard canManage={canManage} />
       <ModelPricesCard canManage={canManage} models={saved ? [saved.actModel, saved.judgeModel] : []} />
     </div>
   );

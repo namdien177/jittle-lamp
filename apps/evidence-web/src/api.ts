@@ -1,10 +1,15 @@
 import { apiOrigin } from "./env";
 import type {
+	EvidenceVoiceTranscriptionState,
 	MigrationCompatibility,
 	MigrationLink,
 	MigrationRun,
 	MigrationStatus,
 	ReceiverCode,
+	SaveBrowserVoiceTranscriptRequest,
+	SaveBrowserVoiceTranscriptResponse,
+	TriggerVoiceTranscriptionRequest,
+	VoiceTranscriptionJob,
 } from "@jittle-lamp/shared";
 
 export type FetchToken = () => Promise<string | null>;
@@ -1187,4 +1192,44 @@ export const api = {
 			`/orgs/${encodeURIComponent(orgId)}/invitation-codes/${encodeURIComponent(codeId)}`,
 			{ method: "DELETE" },
 		),
+
+	getEvidenceVoiceTranscription: (
+		getToken: FetchToken,
+		evidenceId: string,
+		orgId?: string,
+	) => {
+		const suffix = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+		return authedFetch<EvidenceVoiceTranscriptionState>(
+			getToken,
+			`/evidences/${encodeURIComponent(evidenceId)}/voice-transcription${suffix}`,
+		);
+	},
+
+	triggerEvidenceVoiceTranscription: (
+		getToken: FetchToken,
+		evidenceId: string,
+		body: TriggerVoiceTranscriptionRequest = {},
+		orgId?: string,
+	) => {
+		const suffix = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+		return authedFetch<VoiceTranscriptionJob>(
+			getToken,
+			`/evidences/${encodeURIComponent(evidenceId)}/voice-transcription${suffix}`,
+			{ method: "POST", body: JSON.stringify(body) },
+		);
+	},
+
+	saveBrowserVoiceTranscript: (
+		getToken: FetchToken,
+		evidenceId: string,
+		body: SaveBrowserVoiceTranscriptRequest,
+		orgId?: string,
+	) => {
+		const suffix = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+		return authedFetch<SaveBrowserVoiceTranscriptResponse>(
+			getToken,
+			`/evidences/${encodeURIComponent(evidenceId)}/voice-transcript${suffix}`,
+			{ method: "PUT", body: JSON.stringify(body) },
+		);
+	},
 };

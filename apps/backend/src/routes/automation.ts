@@ -542,7 +542,15 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 					503: apiErrorSchema,
 				},
 			},
-			async ({ storageRegistry, db, query, request, requestId, set }) => {
+			async ({
+				storageRegistry,
+				db,
+				query,
+				request,
+				requestId,
+				set,
+				voiceTranscriber,
+			}) => {
 				if (!db) {
 					set.status = 503;
 					return createDbUnavailableError(requestId);
@@ -820,6 +828,13 @@ export const createAutomationRoutes = (auth: ClerkAuthPlugin) =>
 					},
 					ipAddress: getRequestIpAddress(request),
 				});
+
+				if (validated.archive.voice) {
+					voiceTranscriber?.scheduleAuto({
+						orgId: created.evidence.orgId,
+						evidenceId: created.evidence.id,
+					});
+				}
 
 				return {
 					evidence: {

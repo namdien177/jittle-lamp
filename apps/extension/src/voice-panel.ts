@@ -1,4 +1,11 @@
-import { formatRowTime, type PopupVoiceState, type VoiceLine, type VoiceMonitorMessage, type VoiceStatus } from "@jittle-lamp/shared";
+import {
+  formatRowTime,
+  resolveTinyAsrOption,
+  type PopupVoiceState,
+  type VoiceLine,
+  type VoiceMonitorMessage,
+  type VoiceStatus
+} from "@jittle-lamp/shared";
 import { ArrowDown, createElement, Mic, MicOff } from "lucide";
 
 import { LevelMeter, levelMeterStyles } from "./level-meter";
@@ -87,8 +94,11 @@ function receive(message: VoiceMonitorMessage): void {
       render();
       return;
     case "lines":
-      // A finished recording keeps its words here until the next one starts.
-      if (message.sessionId !== sessionId) lineList.replaceChildren();
+      // A finished recording keeps its words here until the next one starts; also replace cleanly
+      // if live language auto-detection replayed the opening lines.
+      if (message.sessionId !== sessionId || shouldReplaceLines(message.lines)) {
+        lineList.replaceChildren();
+      }
       sessionId = message.sessionId;
       addLines(message.lines.slice(lineList.childElementCount));
       render();
@@ -103,6 +113,17 @@ function receive(message: VoiceMonitorMessage): void {
 function startShowing(): void {
   isRecording = true;
   render();
+}
+
+function shouldReplaceLines(nextLines: readonly VoiceLine[]): boolean {
+  const existingCount = lineList.childElementCount;
+  if (existingCount === 0) return false;
+  if (nextLines.length < existingCount) return true;
+  for (let i = 0; i < existingCount; i += 1) {
+    const textCell = lineList.children[i]?.lastElementChild?.textContent ?? "";
+    if (textCell !== nextLines[i]?.text) return true;
+  }
+  return false;
 }
 
 function addLines(lines: readonly VoiceLine[], isNew = "false"): void {
@@ -217,9 +238,15 @@ async function change(request: Parameters<typeof requestRecorder>[0]): Promise<v
   }
 }
 
+function describeConfiguredLanguage(code: string | null): string {
+  if (code === null) return "No transcript";
+  return resolveTinyAsrOption(code)?.name ?? code;
+}
+
 function showVoice(next: PopupVoiceState): void {
   voice = next;
   opensCheckbox.checked = next.opensTranscript;
+  setupButton.title = `Change microphone or language (currently: ${describeConfiguredLanguage(next.language)})`;
   render();
 }
 

@@ -34,6 +34,7 @@ import { createTestConfigRoutes } from "./routes/test-config";
 import { createTestLiveRoutes } from "./routes/test-live";
 import { createTestRunRoutes } from "./routes/test-runs";
 import { createTestWebhookRoutes } from "./routes/test-webhooks";
+import { createVoiceTranscriptionRoutes } from "./routes/voice-transcription";
 import { createArchiveCompactor } from "./services/archive-compaction";
 import {
 	type ArtifactStorage,
@@ -73,6 +74,8 @@ import {
 	normalizeVideoTo720p,
 	type VideoNormalizer,
 } from "./services/video-normalizer";
+import type { VoiceAudioSlicer } from "./services/voice-audio-slicer";
+import { createVoiceTranscriber } from "./services/voice-transcription";
 import { createLogger } from "./utils/logger";
 
 export const createApp = (
@@ -88,6 +91,7 @@ export const createApp = (
 		generateText?: TextGenerator;
 		fetch?: typeof fetch;
 		liveHub?: LiveHub;
+		voiceAudioSlicer?: VoiceAudioSlicer;
 	} = {},
 ) => {
 	const env = parseEnv(source);
@@ -143,6 +147,27 @@ export const createApp = (
 		? createArchiveCompactor({ db, storageRegistry, logger })
 		: null;
 
+	// SSRF guard for addresses organisations configure (services/outbound-http.ts).
+	const outbound = outboundPolicyFromEnv({
+		nodeEnv: runtime.nodeEnv,
+		allowLoopbackFlag: source.JL_OUTBOUND_ALLOW_LOOPBACK,
+		allowHosts: source.JL_OUTBOUND_ALLOW_HOSTS,
+	});
+
+	const voiceTranscriber = db
+		? createVoiceTranscriber({
+				db,
+				storageRegistry,
+				secrets: createTestSecrets({ db, keyProvider }),
+				logger,
+				outbound,
+				...(dependencies.fetch ? { fetch: dependencies.fetch } : {}),
+				...(dependencies.voiceAudioSlicer
+					? { audioSlicer: dependencies.voiceAudioSlicer }
+					: {}),
+			})
+		: null;
+
 	// Live view state of running runs (one backend instance; see services/test-live.ts).
 	const liveHub = dependencies.liveHub ?? createLiveHub();
 
@@ -156,6 +181,7 @@ export const createApp = (
 		videoNormalizer,
 		keyProvider,
 		archiveCompactor,
+		voiceTranscriber,
 	});
 	const auth = createClerkAuthPlugin(core);
 	const organizationMigration = db
@@ -169,13 +195,6 @@ export const createApp = (
 				directoryConfigured: Boolean(dependencies.clerkDirectory),
 			})
 		: null;
-
-	// SSRF guard for addresses organisations configure (services/outbound-http.ts).
-	const outbound = outboundPolicyFromEnv({
-		nodeEnv: runtime.nodeEnv,
-		allowLoopbackFlag: source.JL_OUTBOUND_ALLOW_LOOPBACK,
-		allowHosts: source.JL_OUTBOUND_ALLOW_HOSTS,
-	});
 
 	// Organisation storage statistics, bring-your-own buckets and transfers.
 	const organizationStorage = db
@@ -283,6 +302,7 @@ export const createApp = (
 			}),
 		)
 		.use(createTestConfigRoutes(auth, { outbound }))
+		.use(createVoiceTranscriptionRoutes(auth))
 		.use(
 			createRunnerPoolRoutes(auth, {
 				...(dependencies.generateText
@@ -315,6 +335,7 @@ export const createApp = (
 		liveHub,
 		outbound,
 		archiveCompactor,
+		voiceTranscriber,
 	};
 };
 

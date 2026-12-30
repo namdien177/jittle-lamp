@@ -34,6 +34,9 @@ export const extensionManifest = {
     service_worker: "background.js",
     type: "module"
   },
+  content_security_policy: {
+    extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
   side_panel: {
     default_path: "voice-panel.html"
   },

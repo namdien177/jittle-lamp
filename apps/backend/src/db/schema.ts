@@ -159,3 +159,7 @@ export {
 	testRuns,
 } from "./tables/test-runs";
 export { createUserInputSchema, users } from "./tables/users";
+export {
+	organizationVoiceSettings,
+	voiceTranscriptionJobs,
+} from "./tables/voice-transcription";

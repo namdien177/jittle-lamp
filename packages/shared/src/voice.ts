@@ -22,6 +22,9 @@ export const voiceLineSchema = z.object({
   text: z.string().trim().min(1).max(500)
 });
 
+export const voiceTranscriptSourceSchema = z.enum(["live", "server-ai", "browser-tinyasr", "browser-whisper"]);
+export type VoiceTranscriptSource = z.infer<typeof voiceTranscriptSourceSchema>;
+
 export const archiveVoiceSchema = z.object({
   mimeType: z.string().startsWith("audio/"),
   bytes: z.number().int().nonnegative().optional(),
@@ -33,7 +36,11 @@ export const archiveVoiceSchema = z.object({
   // Loudness from 0 to 100, from the start of the voice file; drawn as a waveform.
   levels: z.array(z.number().int().min(0).max(100)).max(20_000).default([]),
   // In the order they were said, whatever order they were written in.
-  lines: z.array(voiceLineSchema).max(5_000).overwrite((lines) => lines.toSorted((a, b) => a.startMs - b.startMs)).default([])
+  lines: z.array(voiceLineSchema).max(5_000).overwrite((lines) => lines.toSorted((a, b) => a.startMs - b.startMs)).default([]),
+  // Provenance of `lines`; omitted on archives created before AI/local re-transcription.
+  source: voiceTranscriptSourceSchema.optional(),
+  model: z.string().min(1).max(120).optional(),
+  transcribedAt: z.string().min(1).max(64).optional()
 });
 
 export type VoiceLine = z.infer<typeof voiceLineSchema>;

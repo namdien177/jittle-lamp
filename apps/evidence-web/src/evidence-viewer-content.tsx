@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import {
+  buildTinyAsrContextBias,
   findActiveIndex,
   formatClock,
   getStepAnnotations,
@@ -18,6 +19,7 @@ import {
   createMergeGroup,
   deriveGapMarkers,
   deriveProblems,
+  deriveTimeline,
   deriveTimelineLaneMarks,
   getContiguousMergeableSelection,
   problemsToVisit,
@@ -47,6 +49,7 @@ import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { buildViewerRows, findPrimaryHost, linkAtTime } from "./evidence-rows";
 import { copyToClipboard } from "./utils";
+import { TranscriptEnhancementBar, type CloudVoiceContext } from "./voice/transcript-enhancement-bar";
 
 /** Comments and tags. Left out for watch-only viewers. */
 export type EvidenceDiscussion = Partial<
@@ -80,6 +83,7 @@ export type EvidenceViewerContentProps = {
   recordingBytesInitial: Uint8Array | null;
   fetchVideoBytes: () => Promise<Uint8Array | null>;
   loadVoice: LoadVoice | null;
+  cloudVoice?: CloudVoiceContext | null;
   onVideoError: (videoEl: HTMLVideoElement) => void;
   onClose: () => void;
   viewerMode?: "modal" | "page";
@@ -170,10 +174,23 @@ async function readVoiceForZip(loadVoice: LoadVoice | null): Promise<Uint8Array 
 }
 
 export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.JSX.Element {
-  const { loadedArchive, loadedTimeline, onVideoError, stepOffsetsMs, embedded = false, onPlayingStepIdChange, actionsContainer = null, recordedBy = null, linkUrl = null } = props;
+  const { loadedArchive: initialArchive, loadedTimeline: initialTimeline, onVideoError, stepOffsetsMs, embedded = false, onPlayingStepIdChange, actionsContainer = null, recordedBy = null, linkUrl = null } = props;
   const appTheme = useAppTheme();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
+
+  const [voiceOverride, setVoiceOverride] = useState<ArchiveVoice | null>(null);
+  useEffect(() => {
+    setVoiceOverride(null);
+  }, [initialArchive.sessionId]);
+  const loadedArchive = useMemo(
+    () => (voiceOverride ? { ...initialArchive, voice: voiceOverride } : initialArchive),
+    [initialArchive, voiceOverride]
+  );
+  const loadedTimeline = useMemo(
+    () => (voiceOverride ? deriveTimeline(loadedArchive) : initialTimeline),
+    [loadedArchive, initialTimeline, voiceOverride]
+  );
 
   const [mergeGroups, setMergeGroups] = useState<ActionMergeGroup[]>(props.loadedMergeGroups);
   const [activeTab, setActiveTab] = useState<ViewerTab>("activity");
@@ -448,6 +465,22 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         )
       : null;
 
+  const contextBias = useMemo(() => buildTinyAsrContextBias(loadedArchive), [loadedArchive]);
+
+  const transcriptBanner =
+    !embedded && loadedArchive.voice ? (
+      <TranscriptEnhancementBar
+        sessionId={loadedArchive.sessionId}
+        voice={loadedArchive.voice}
+        videoDurationMs={videoDurationHintMs}
+        loadVoice={props.loadVoice}
+        contextBias={contextBias}
+        cloud={props.cloudVoice ?? null}
+        onVoiceUpdated={setVoiceOverride}
+        onNotify={showFeedback}
+      />
+    ) : null;
+
   return (
     <>
       <ViewerModal
@@ -479,6 +512,7 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         voice={loadedArchive.voice ?? null}
         loadVoice={props.loadVoice}
         onDownloadSubtitles={downloadSubtitles}
+        {...(transcriptBanner ? { transcriptBanner } : {})}
         onVideoTimeUpdate={updateHighlight}
         {...(props.onVideoReady ? { onVideoReady: props.onVideoReady } : {})}
         onVideoError={() => {
@@ -569,6 +603,10 @@ export function describeVoice(voice: Pick<ArchiveVoice, "language" | "durationMs
 }
 
 function nameLanguage(tag: string): string {
+  const normalized = tag.trim().toLowerCase();
+  if (normalized === "mul") return "Multiple languages";
+  if (normalized === "en-vi") return "English + Vietnamese";
+  if (normalized === "auto") return "Auto-detected";
   try {
     return new Intl.DisplayNames("en", { type: "language" }).of(tag) ?? tag;
   } catch {

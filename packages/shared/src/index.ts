@@ -1,5 +1,7 @@
 export * from "./session";
 export * from "./voice";
+export * from "./tinyasr";
+export * from "./voice-transcription";
 export * from "./archive-compaction";
 export * from "./extension";
 export * from "./timeline";
