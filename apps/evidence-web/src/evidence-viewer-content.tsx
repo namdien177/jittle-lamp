@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import {
+  buildTinyAsrContextBias,
   findActiveIndex,
   formatClock,
   getStepAnnotations,
@@ -464,6 +465,8 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         )
       : null;
 
+  const contextBias = useMemo(() => buildTinyAsrContextBias(loadedArchive), [loadedArchive]);
+
   const transcriptBanner =
     !embedded && loadedArchive.voice ? (
       <TranscriptEnhancementBar
@@ -471,6 +474,7 @@ export function EvidenceViewerContent(props: EvidenceViewerContentProps): React.
         voice={loadedArchive.voice}
         videoDurationMs={videoDurationHintMs}
         loadVoice={props.loadVoice}
+        contextBias={contextBias}
         cloud={props.cloudVoice ?? null}
         onVoiceUpdated={setVoiceOverride}
         onNotify={showFeedback}

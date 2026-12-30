@@ -95,9 +95,9 @@ if (!build.success) {
   process.exit(1);
 }
 
-// Embedded Whisper Small Web Worker built as a standalone lazy bundle so the main app stays fast.
+// Embedded TinyASR Web Worker built as a standalone lazy bundle so the main app stays fast.
 const workerBuild = await Bun.build({
-  entrypoints: [new URL("../src/voice/whisper-worker.ts", import.meta.url).pathname],
+  entrypoints: [new URL("../src/voice/tinyasr-worker.ts", import.meta.url).pathname],
   outdir: distRoot.pathname,
   target: "browser",
   format: "esm",
@@ -142,6 +142,14 @@ await Promise.all([
   Bun.write(
     new URL("logo.jpg", distRoot),
     Bun.file(new URL("../../../assets/jittle-lamp-logo.jpg", import.meta.url))
+  ),
+  Bun.write(
+    new URL("tinyasr-relaxed.wasm", distRoot),
+    Bun.file(new URL("../../../assets/tinyasr/tinyasr-relaxed.wasm", import.meta.url))
+  ),
+  Bun.write(
+    new URL("tinyasr.wasm", distRoot),
+    Bun.file(new URL("../../../assets/tinyasr/tinyasr.wasm", import.meta.url))
   )
 ]);
 

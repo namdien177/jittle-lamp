@@ -193,7 +193,7 @@ export function VoiceTranscriptionCard(props: { canManage: boolean }): React.JSX
   return (
     <AdminCard
       title="Voice transcription (OpenAI BYOK)"
-      description="Lazily improves voice transcripts on the server using this organisation's OpenAI account(s) above — great for mixed English and Vietnamese. Runs only when a recording includes voice and is under 5 minutes. Longer recordings can still be transcribed on-device with Whisper Small in the viewer."
+      description="Lazily improves voice transcripts on the server using this organisation's OpenAI account(s) above — great for mixed English and Vietnamese. Runs only when a recording includes voice and is under 5 minutes. Longer recordings can still be transcribed on-device with TinyASR in the viewer."
       actions={
         <Button
           type="button"

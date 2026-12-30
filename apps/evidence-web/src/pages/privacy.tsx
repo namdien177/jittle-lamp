@@ -13,7 +13,7 @@ const SECTIONS: Array<{ heading: string; body: string }> = [
   },
   {
     heading: "Your voice",
-    body: "The microphone is recorded only while you record with your voice turned on. Live drafts are made on your own computer, and you can optionally re-transcribe recordings locally in the web viewer with Whisper Small. When you upload the recording, the sound and transcript are uploaded with it; if your organisation opts into server-side OpenAI BYOK transcription, eligible voice recordings under 5 minutes are sent to OpenAI using your organisation's own API key.",
+    body: "The microphone is recorded only while you record with your voice turned on. Live transcripts run locally on your own computer with TinyASR (WebAssembly), and you can re-transcribe recordings locally in the web viewer too. When you upload the recording, the sound and transcript are uploaded with it; if your organisation opts into server-side OpenAI BYOK transcription, eligible voice recordings under 5 minutes are sent to OpenAI using your organisation's own API key.",
   },
   {
     heading: "How data is used",

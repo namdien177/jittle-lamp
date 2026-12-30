@@ -4,16 +4,13 @@ import React, { useEffect, useRef, useState } from "react";
 import type {
   ArchiveVoice,
   EvidenceVoiceTranscriptionState,
+  TinyAsrContextBias,
   VoiceTranscriptionLanguageMode
 } from "@jittle-lamp/shared";
 import type { LoadVoice } from "@jittle-lamp/viewer-react";
 
 import { api, type FetchToken } from "../api";
-import {
-  transcribeVoiceInBrowser,
-  WHISPER_SMALL_MODEL_ID,
-  type LocalWhisperProgress
-} from "./local-whisper";
+import { transcribeVoiceWithTinyAsr, type LocalTinyAsrProgress } from "./local-tinyasr";
 
 export type CloudVoiceContext = {
   evidenceId: string;
@@ -28,6 +25,7 @@ export type TranscriptEnhancementBarProps = {
   voice: ArchiveVoice;
   videoDurationMs: number;
   loadVoice: LoadVoice | null;
+  contextBias?: TinyAsrContextBias | null;
   cloud?: CloudVoiceContext | null;
   onVoiceUpdated: (nextVoice: ArchiveVoice) => void;
   onNotify: (text: string, tone: "success" | "error") => void;
@@ -44,10 +42,17 @@ function describeTranscriptOrigin(voice: ArchiveVoice): string {
   if (voice.source === "server-ai") {
     return voice.model ? `OpenAI · ${voice.model.replace(/^openai\//, "")}` : "OpenAI AI";
   }
+  if (voice.source === "browser-tinyasr") {
+    const tag = voice.model?.replace(/^tinyasr\//, "");
+    return tag ? `On-device · TinyASR (${tag})` : "On-device · TinyASR";
+  }
   if (voice.source === "browser-whisper") {
     return "On-device · Whisper Small";
   }
   if (voice.lines.length === 0) return "No transcript yet";
+  if (voice.model?.startsWith("tinyasr/")) {
+    return `Live · TinyASR (${voice.model.replace(/^tinyasr\//, "")})`;
+  }
   return "Live browser draft";
 }
 
@@ -57,10 +62,10 @@ function isJobActive(state: EvidenceVoiceTranscriptionState | undefined): boolea
 }
 
 export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): React.JSX.Element {
-  const { sessionId, voice, videoDurationMs, loadVoice, cloud, onVoiceUpdated, onNotify } = props;
+  const { sessionId, voice, videoDurationMs, loadVoice, contextBias, cloud, onVoiceUpdated, onNotify } = props;
   const queryClient = useQueryClient();
   const [languageMode, setLanguageMode] = useState<VoiceTranscriptionLanguageMode>("en-vi");
-  const [localProgress, setLocalProgress] = useState<LocalWhisperProgress | null>(null);
+  const [localProgress, setLocalProgress] = useState<LocalTinyAsrProgress | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [serverTriggering, setServerTriggering] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -156,7 +161,7 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
     }
   };
 
-  const runLocalWhisper = async (): Promise<void> => {
+  const runLocalTinyAsr = async (): Promise<void> => {
     if (!loadVoice || localBusy || serverRunning) return;
     setErrorMessage(null);
     setLocalBusy(true);
@@ -168,20 +173,21 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
       if (!bytes || bytes.byteLength === 0) {
         throw new Error("Could not load the voice audio file.");
       }
-      const result = await transcribeVoiceInBrowser({
+      const result = await transcribeVoiceWithTinyAsr({
         voiceBytes: bytes,
         sessionId,
         voice,
         languageMode,
+        context: contextBias ?? null,
         signal: controller.signal,
         onProgress: setLocalProgress
       });
 
       const nextVoice: ArchiveVoice = {
         ...voice,
-        language: result.language ?? voice.language,
+        language: result.language || voice.language,
         lines: result.lines,
-        source: "browser-whisper",
+        source: "browser-tinyasr",
         model: result.model,
         transcribedAt: new Date().toISOString()
       };
@@ -196,28 +202,25 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
             {
               lines: result.lines,
               language: result.language,
-              model: WHISPER_SMALL_MODEL_ID
+              model: result.model
             },
             cloud.orgId
           );
-          onNotify(
-            `Transcribed with Whisper Small (${result.device.toUpperCase()}) and saved`,
-            "success"
-          );
+          onNotify(`Transcribed with TinyASR (${result.model.replace(/^tinyasr\//, "")}) and saved`, "success");
         } catch {
           onNotify(
-            `Transcribed locally with Whisper Small (${result.device.toUpperCase()}); could not save to server`,
+            `Transcribed locally with TinyASR (${result.model.replace(/^tinyasr\//, "")}); could not save to server`,
             "error"
           );
         }
       } else {
-        onNotify(`Transcribed on this device with Whisper Small (${result.device.toUpperCase()})`, "success");
+        onNotify(`Transcribed on this device with TinyASR (${result.model.replace(/^tinyasr\//, "")})`, "success");
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         onNotify("On-device transcription cancelled", "success");
       } else {
-        const message = error instanceof Error ? error.message : "On-device Whisper Small failed.";
+        const message = error instanceof Error ? error.message : "On-device TinyASR failed.";
         setErrorMessage(message);
         onNotify(message, "error");
       }
@@ -276,12 +279,12 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
             <button
               type="button"
               disabled={serverRunning}
-              onClick={() => void runLocalWhisper()}
-              title="Run embedded Whisper Small locally in this browser (WebGPU / WASM)"
+              onClick={() => void runLocalTinyAsr()}
+              title="Run embedded TinyASR locally in this browser (~35 MB cached model, WASM)"
               className="jl-vm-transcript-btn"
             >
               <Cpu size={13} aria-hidden />
-              Whisper Small
+              TinyASR
             </button>
           ) : null}
 
@@ -314,7 +317,7 @@ export function TranscriptEnhancementBar(props: TranscriptEnhancementBarProps): 
 
       {!localBusy && !serverRunning && latestJob?.status === "skipped" && latestJob.errorCode === "OVER_DURATION_LIMIT" ? (
         <p className="jl-vm-transcript-note">
-          Server auto-AI skips recordings 5 min or longer. Use Whisper Small to transcribe locally.
+          Server auto-AI skips recordings 5 min or longer. Use TinyASR to transcribe locally.
         </p>
       ) : null}
 

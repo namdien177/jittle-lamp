@@ -2,7 +2,7 @@ import { expect, test } from "./support/fixtures";
 import { sampleArchive } from "./support/evidence";
 import { Viewer } from "./support/viewer";
 
-// Server-side OpenAI BYOK voice settings UI + embedded Whisper Small transcript controls in the viewer.
+// Server-side OpenAI BYOK voice settings UI + embedded TinyASR transcript controls in the viewer.
 
 test("admin configures OpenAI BYOK voice transcription settings with reactive model selection", async ({ page }) => {
   await page.goto("/test-cases/settings/ai-model");
@@ -26,7 +26,7 @@ test("admin configures OpenAI BYOK voice transcription settings with reactive mo
   await page.getByText("Voice transcription (OpenAI BYOK)").scrollIntoViewIfNeeded();
 });
 
-test("recording with voice (even without live lines) offers the Transcript tab with Whisper Small and serves the worker bundle", async ({
+test("recording with voice (even without live lines) offers the Transcript tab with TinyASR and serves the worker + WASM assets", async ({
   page,
   stack,
   account,
@@ -45,10 +45,16 @@ test("recording with voice (even without live lines) offers the Transcript tab w
   const { evidence } = await agent.upload(archive, account.orgId, new TextEncoder().encode("voice-webm-bytes"));
   const evidencePath = `/evidence/${encodeURIComponent(evidence.id)}?orgId=${encodeURIComponent(account.orgId)}`;
 
-  // Verify the lazy Whisper Small Web Worker bundle is built and served as JS.
-  const workerResponse = await page.request.get(`${stack.webOrigin}/whisper-worker.js`);
+  // Verify the lazy TinyASR Web Worker bundle and both WASM runtimes are built and served.
+  const workerResponse = await page.request.get(`${stack.webOrigin}/tinyasr-worker.js`);
   expect(workerResponse.status()).toBe(200);
   expect(workerResponse.headers()["content-type"] ?? "").toContain("javascript");
+
+  for (const wasmPath of ["/tinyasr-relaxed.wasm", "/tinyasr.wasm"]) {
+    const wasmResponse = await page.request.get(`${stack.webOrigin}${wasmPath}`);
+    expect(wasmResponse.status()).toBe(200);
+    expect(wasmResponse.headers()["content-type"] ?? "").toContain("wasm");
+  }
 
   await Viewer.open(page, evidencePath);
   const transcriptTab = page.getByRole("tab", { name: "Transcript" });
@@ -59,5 +65,5 @@ test("recording with voice (even without live lines) offers the Transcript tab w
   await expect(bar).toBeVisible();
   await expect(bar.getByText("No transcript yet")).toBeVisible();
   await expect(bar.getByLabel("Transcription language")).toHaveValue("en-vi");
-  await expect(bar.getByRole("button", { name: "Whisper Small" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "TinyASR" })).toBeVisible();
 });
